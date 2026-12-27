@@ -3,6 +3,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/LICENSE
 !/help.html
 !/Start_Local_AI.bat
 !/Claude_Basalt.bat

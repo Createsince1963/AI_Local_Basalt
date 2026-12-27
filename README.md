@@ -9,3 +9,7 @@ A Windows GUI (PySide6/QML) for running local AI models with **Strata** or **Bas
 See [help.html](help.html) for installation and usage (download it and open it in a browser).
 
 The engines and model files are **not** part of this repository.
+
+## License
+
+[MIT](LICENSE). Basalt and Strata are separate projects with their own licenses.
