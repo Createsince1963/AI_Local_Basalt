@@ -59,6 +59,10 @@ The user interface itself is in German; the labels are quoted as they appear.</p
   <tr><td>Claude lokal</td><td>Opens Claude Code against the running server.</td></tr>
   <tr><td>Server stoppen</td><td>Ends the server. Asks first if the server was not started by this window.</td></tr>
   <tr><td>Claude online</td><td>Opens Claude Code with the online models.</td></tr>
+  <tr><td>Open CAD Studio öffnen</td><td>Starts the CAD editor (if needed), opens a new drawing if none is open and
+      confirms that its MCP server answers. Every Claude start from this window adds the server
+      <code>opencadstudio</code> to <code>.mcp.json</code> in the project folder. Approve it when Claude Code asks,
+      then check with <code>/mcp</code>.</td></tr>
 </table>
 <p>Closing the GUI does not stop a running server.</p>
 <p>Before a start, the GUI expects about 14 GB free RAM and 9 GB free VRAM. If there is less, it lists the

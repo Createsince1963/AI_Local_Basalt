@@ -19,6 +19,7 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
+from cad_panel import CadCard
 from preflight import check_before_start
 from live_view import LivePoller, LiveView
 from splash import HeaderLogo, Splash
@@ -267,6 +268,9 @@ class Window(QMainWindow):
             line.addWidget(b)
         v.addLayout(line)
 
+        self.cad = CadCard(self.settings)
+        v.addWidget(self.cad)
+
         self.message = QLabel("")
         self.message.setWordWrap(True)
         v.addWidget(self.message)
@@ -359,11 +363,12 @@ class Window(QMainWindow):
             if not bat.exists():
                 self.say(f"Nicht gefunden: {bat}", RD)
                 return
+            warning = self.cad.register(folder)
             subprocess.Popen(f'cmd /s /c ""{bat}" "{folder}""', cwd=str(BASE), creationflags=NEW_CONSOLE)
         except OSError as err:
             self.say(f"Claude konnte nicht gestartet werden: {err}", RD)
             return
-        self.say(f"Claude gestartet in {folder}", GR)
+        self.say(f"Claude gestartet in {folder}" + (f"  ·  {warning}" if warning else ""), AM if warning else GR)
 
     def stop_server(self):
         key = self.current()
@@ -454,6 +459,7 @@ class Window(QMainWindow):
         self.poller.running = False
         self.poller.wait(6000)
         self.live_poller.stop()
+        self.cad.wait()
         super().closeEvent(event)
 
 
