@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local AI Start - Help</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.55 "Segoe UI", system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 24px; }
+  h1, h2 { line-height: 1.25; }
+  h2 { margin-top: 2em; border-bottom: 1px solid #8886; padding-bottom: 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #8886; padding: 6px 10px; text-align: left; vertical-align: top; }
+  code { background: #8882; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Local AI Start - Help</h1>
+<p>A GUI that starts a local model server (Strata or Basalt) and opens Claude Code against it.
+The user interface itself is in German; the labels are quoted as they appear.</p>
+
+<h2>Contents</h2>
+<ul>
+  <li><a href="#req">Requirements</a></li>
+  <li><a href="#start">Starting</a></li>
+  <li><a href="#window">Main window</a></li>
+  <li><a href="#dash">Dashboard</a></li>
+  <li><a href="#files">Files and settings</a></li>
+  <li><a href="#trouble">Troubleshooting</a></li>
+</ul>
+
+<h2 id="req">Requirements</h2>
+<ul>
+  <li>Windows with an NVIDIA GPU (<code>nvidia-smi</code> available)</li>
+  <li>Python with <code>PySide6</code> and <code>psutil</code></li>
+  <li>For Basalt: a Basalt installation in the subfolder <code>Basalt\</code> with <code>bin\basalt.exe</code>,
+      <code>basalt_config.json</code> (server port 8081) and a model (not included)</li>
+  <li>For Strata: <code>D:\@AI Tools\Strata\start_strata_server.bat</code> (port 8080)</li>
+  <li>For Claude Code: <code>D:\@AI Tools\AI_CLI\Claude.bat</code> with the profile <code>Claude_protable</code></li>
+</ul>
+
+<h2 id="start">Starting</h2>
+<p>Double-click <code>Start_Local_AI.bat</code>. It uses the first Python that has the required packages:</p>
+<ol>
+  <li><code>%USERPROFILE%\AI_Coworker_Claude\Tools_Central\Python\python\python.exe</code></li>
+  <li><code>D:\@AI Tools\@Runtime\python\python.exe</code></li>
+  <li>A local environment <code>.venv-gui</code>, created on first start (needs Python and internet access)</li>
+</ol>
+<p>A splash screen checks runtime, start files, engines, GPU, memory and servers before the main window opens.</p>
+
+<h2 id="window">Main window</h2>
+<table>
+  <tr><th>Control</th><th>What it does</th></tr>
+  <tr><td>Strata / Basalt</td><td>Selects the engine. The status shows off, loading or ready. Only one engine can run at a time.</td></tr>
+  <tr><td>RAM / VRAM</td><td>Current memory usage.</td></tr>
+  <tr><td>Projektordner für Claude</td><td>Folder in which Claude Code is opened (default: <code>Workspace</code>).</td></tr>
+  <tr><td>Server starten, dann Claude lokal</td><td>Starts the server and opens Claude Code as soon as the model is ready.</td></tr>
+  <tr><td>Nur Server starten</td><td>Starts the server in its own console window.</td></tr>
+  <tr><td>Claude lokal</td><td>Opens Claude Code against the running server.</td></tr>
+  <tr><td>Server stoppen</td><td>Ends the server. Asks first if the server was not started by this window.</td></tr>
+  <tr><td>Claude online</td><td>Opens Claude Code with the online models.</td></tr>
+</table>
+<p>Closing the GUI does not stop a running server.</p>
+<p>Before a start, the GUI expects about 14 GB free RAM and 9 GB free VRAM. If there is less, it lists the
+largest consumers and offers to start anyway, to cancel, or to unload the ComfyUI models (port 8188).</p>
+
+<h2 id="dash">Dashboard</h2>
+<table>
+  <tr><th>Tab</th><th>Content</th></tr>
+  <tr><td>Modell</td><td>State of the model, token speed and recent requests.</td></tr>
+  <tr><td>Experten</td><td>Where the experts of the last request were served (VRAM, PCIe, CPU). Strata reports capacity only.</td></tr>
+  <tr><td>Slots</td><td>Context usage and details per slot.</td></tr>
+  <tr><td>Hardware</td><td>CPU, memory, GPU, disk and network.</td></tr>
+  <tr><td>Security</td><td>Listening ports and internet connections. Display only, nothing is changed.</td></tr>
+</table>
+
+<h2 id="files">Files and settings</h2>
+<table>
+  <tr><th>File</th><th>Purpose</th></tr>
+  <tr><td><code>Start_Local_AI.bat</code></td><td>Starts the GUI.</td></tr>
+  <tr><td><code>Claude_Basalt.bat</code>, <code>Claude_Local.bat</code>, <code>Claude_Online.bat</code></td>
+      <td>Open Claude Code with Basalt, Strata or online. A project folder can be passed or dragged onto them.</td></tr>
+  <tr><td><code>Local_AI_Start\</code></td><td>Source code of the GUI.</td></tr>
+  <tr><td><code>Local_AI_Start\settings.ini</code></td><td>Remembers engine and project folder (created automatically).</td></tr>
+  <tr><td><code>Local_AI_Start\preflight.py</code></td><td>Memory limits (<code>NEEDS</code>) and ComfyUI address.</td></tr>
+</table>
+<p>The environment variable <code>LOCALAI_TOOLS</code> changes the tools folder for the GUI. The
+<code>.bat</code> files have <code>D:\@AI Tools</code> written into them and must be edited separately.</p>
+
+<h2 id="trouble">Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Solution</th></tr>
+  <tr><td>"Nicht gefunden: ..."</td><td>Check that the named file exists and that drive D: is connected.</td></tr>
+  <tr><td>Status stays on "lädt"</td><td>Read the messages in the server console window.</td></tr>
+  <tr><td><code>warning: ... experts on SSD</code></td><td>Not enough RAM. Close other programs, use a smaller quantization,
+      or lower <code>max-running</code> in <code>basalt_config.json</code>.</td></tr>
+  <tr><td>Port already in use</td><td>Stop the other engine first; both models do not fit on the GPU at once.</td></tr>
+</table>
+</body>
+</html>

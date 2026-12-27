@@ -1,0 +1,15 @@
+# Whitelist: only the launcher GUI is versioned. Models, engines, workspaces and local settings stay out.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/help.html
+!/Start_Local_AI.bat
+!/Claude_Basalt.bat
+!/Claude_Local.bat
+!/Claude_Online.bat
+!/Local_AI_Start/
+/Local_AI_Start/*
+!/Local_AI_Start/*.py
+!/Local_AI_Start/*.qml
+/Local_AI_Start/*_backup.py
