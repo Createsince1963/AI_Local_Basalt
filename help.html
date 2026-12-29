@@ -34,8 +34,9 @@ The user interface itself is in German; the labels are quoted as they appear.</p
   <li>Windows with an NVIDIA GPU (<code>nvidia-smi</code> available)</li>
   <li>Python with <code>PySide6</code> and <code>psutil</code></li>
   <li>For Basalt: a Basalt installation in the subfolder <code>Basalt\</code> with <code>bin\basalt.exe</code>,
-      <code>basalt_config.json</code> (server port 8081) and a model (not included)</li>
-  <li>For Strata: <code>D:\@AI Tools\Strata\start_strata_server.bat</code> (port 8080)</li>
+      <code>basalt_config.json</code> (server port 8081) and the model files in <code>Basalt\AI\</code> (not included)</li>
+  <li>For Strata: <code>D:\@AI Tools\Strata\start_strata_server.bat</code> (port 8080), which runs
+      <code>Strata_next</code> with <code>terminal\strata-qwen4-35b-a3b-compact.json</code></li>
   <li>For Claude Code: <code>D:\@AI Tools\AI_CLI\Claude.bat</code> with the profile <code>Claude_protable</code></li>
 </ul>
 
@@ -51,7 +52,11 @@ The user interface itself is in German; the labels are quoted as they appear.</p
 <h2 id="window">Main window</h2>
 <table>
   <tr><th>Control</th><th>What it does</th></tr>
-  <tr><td>Strata / Basalt</td><td>Selects the engine. The status shows off, loading or ready. Only one engine can run at a time.</td></tr>
+  <tr><td>Strata / Basalt</td><td>Selects the engine. Only one engine can run at a time. Below each button the connected
+      model and its files are listed.</td></tr>
+  <tr><td>Model list below the button</td><td>Selects the model: Qwen4 35B, Gemma 4 26B or Inkling 2 Mini (Basalt),
+      Qwen4 35B compact (Strata). Each row shows its status. Basalt keeps one model loaded: the selected one is
+      loaded at start, another one is loaded with its first request.</td></tr>
   <tr><td>RAM / VRAM</td><td>Current memory usage.</td></tr>
   <tr><td>Projektordner für Claude</td><td>Folder in which Claude Code is opened (default: <code>Workspace</code>).</td></tr>
   <tr><td>Server starten, dann Claude lokal</td><td>Starts the server and opens Claude Code as soon as the model is ready.</td></tr>
@@ -85,11 +90,14 @@ largest consumers and offers to start anyway, to cancel, or to unload the ComfyU
   <tr><td><code>Claude_Basalt.bat</code>, <code>Claude_Local.bat</code>, <code>Claude_Online.bat</code></td>
       <td>Open Claude Code with Basalt, Strata or online. A project folder can be passed or dragged onto them.</td></tr>
   <tr><td><code>Local_AI_Start\</code></td><td>Source code of the GUI.</td></tr>
-  <tr><td><code>Local_AI_Start\settings.ini</code></td><td>Remembers engine and project folder (created automatically).</td></tr>
+  <tr><td><code>Local_AI_Start\settings.ini</code></td><td>Remembers model and project folder (created automatically).</td></tr>
   <tr><td><code>Local_AI_Start\preflight.py</code></td><td>Memory limits (<code>NEEDS</code>) and ComfyUI address.</td></tr>
 </table>
 <p>The environment variable <code>LOCALAI_TOOLS</code> changes the tools folder for the GUI. The
 <code>.bat</code> files have <code>D:\@AI Tools</code> written into them and must be edited separately.</p>
+
+<p>Standalone program: <code>built.bat</code> builds <code>LocalAIStart.exe</code> (onefile) into the main folder.
+Keep the exe there, next to the <code>Claude_*.bat</code> files.</p>
 
 <h2 id="trouble">Troubleshooting</h2>
 <table>
@@ -98,6 +106,8 @@ largest consumers and offers to start anyway, to cancel, or to unload the ComfyU
   <tr><td>Status stays on "lädt"</td><td>Read the messages in the server console window.</td></tr>
   <tr><td><code>warning: ... experts on SSD</code></td><td>Not enough RAM. Close other programs, use a smaller quantization,
       or lower <code>max-running</code> in <code>basalt_config.json</code>.</td></tr>
+  <tr><td>"Der laufende Server kennt ... noch nicht"</td><td>Stop the server and start it again.</td></tr>
+  <tr><td>A model shows "Fehler"</td><td>Read the server console window, then stop the server and pick another model.</td></tr>
   <tr><td>Port already in use</td><td>Stop the other engine first; both models do not fit on the GPU at once.</td></tr>
 </table>
 </body>

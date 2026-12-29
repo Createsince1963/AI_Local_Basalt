@@ -12,8 +12,9 @@ from PySide6.QtCore import QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtQuickWidgets import QQuickWidget
 
+from power_stats import PowerMeter
 from strata_adapter import adapt
-from system_stats import Hardware, gpu_stats, number, security_check
+from system_stats import Hardware, gpu_stats, number, security_check, pcie_stats
 
 QML_FILE = Path(__file__).resolve().parent / "dashboard.qml"
 
@@ -37,6 +38,7 @@ class LivePoller(QThread):
         self.drive = drive
         self.server_up = False       # set by the window; a closed port is slow to probe on Windows
         self.running = True
+        self.meter = PowerMeter()
 
     def run(self):
         hardware = Hardware(self.drive)
@@ -54,12 +56,14 @@ class LivePoller(QThread):
                 sample.update({n: fetch_json(port, f"/{n}") for n in ("status", "metrics", "slots")})
             try:
                 sample["gpu"] = gpu_stats()
+                sample["link"] = pcie_stats()
                 sample["hardware"] = hardware.sample(sample["gpu"])
                 if cycle % 5 == 0:
                     health = fetch_json(port, "/health") if self.server_up else None
                     api_key = health.get("api_key") if health else None
                     security = security_check(self.engine_ports, api_key, title)
                 sample["security"] = security
+                sample["power"] = self.meter.sample()
             except Exception as error:  # keep the thread alive, show what failed
                 sample["error"] = str(error)
             cycle += 1
@@ -72,6 +76,7 @@ class LivePoller(QThread):
     def stop(self):
         self.running = False
         self.wait(8000)
+        self.meter.save()
 
 
 def thousands(value):
@@ -92,6 +97,12 @@ def slot_cards(slots, requests):
                                                                                         slot.get("state") or "")
         ms = last.get("prompt_ms")
         cards.append({
+            # unformatted figures for the graphical slot views (SlotsPage.qml); 0 = not reported
+            "raw": {"busy": bool(slot.get("is_processing")), "state": state, "speed": speed or 0,
+                    "output": last.get("output_tokens") or 0, "prompt": prompt or 0, "reused": reused or 0,
+                    "ttft": last.get("ttft_s") or 0, "duration": last.get("duration_s") or 0,
+                    "read": (ms or 0) / 1000, "offered": offered, "accepted": accepted,
+                    "used": used, "size": size, "vram": hit.get("vram") or 0},
             "title": f"Slot {(slot.get('id') or 0) + 1}  ·  {state}",
             "speed": number(speed, 1) if speed else "–",
             "last": [["Ausgabe", f"{thousands(last.get('output_tokens'))} tok"], ["Prompt", f"{thousands(prompt)} tok"],
@@ -134,7 +145,8 @@ def expert_data(metrics):
 def dashboard_values(data):
     """Turn one poll result into the flat dictionary that dashboard.qml draws (without the GPU history)."""
     title = data.get("title", "Basalt")
-    d = {"engineTitle": title, "map": {}, "share": {}, "capacity": {}}
+    from system_stats import hardware_names
+    d = {"engineTitle": title, "map": {}, "share": {}, "capacity": {}, "hardware": hardware_names()}
     status = data.get("status")
     if not data.get("server_up", True):
         d["state"], d["stateNote"] = "Aus", f"{title} ist nicht gestartet"
@@ -184,7 +196,7 @@ def dashboard_values(data):
     metrics = data.get("metrics") or {}
     d["slotCards"] = slot_cards(data.get("slots"), metrics.get("requests") or [])
     d.update(expert_data(metrics))
-    for key in ("hardware", "security", "error"):
+    for key in ("hardware", "security", "error", "link", "power"):
         if data.get(key):
             d[key] = data[key]
     return d
@@ -200,6 +212,18 @@ class LiveView(QQuickWidget):
         self.setMinimumSize(600, 600)
         if self.rootObject() is not None:
             self.rootObject().openConsole.connect(lambda: QDesktopServices.openUrl(QUrl(self.url)))
+
+    def use_settings(self, settings):
+        """Keep button order and loop time of the view rows in the app's settings file."""
+        root = self.rootObject()
+        if root is None:
+            return
+        try:
+            prefs = json.loads(settings.value("views", "{}"))
+        except (TypeError, ValueError):
+            prefs = {}
+        root.setProperty("prefs", prefs)
+        root.savePrefs.connect(lambda text: settings.setValue("views", text))
 
     def set_port(self, port):
         self.url = f"http://127.0.0.1:{port}/"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QThread, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 DEFAULT_EXE = Path.home() / "AI_Coworker_Claude" / "Open CAD Studio" / "P3D-CAD-Studio_2026.exe"
 SERVER_NAME = "opencadstudio"
@@ -133,14 +133,15 @@ class CadWorker(QThread):
                 bridge.close()
 
 
-class CadCard(QFrame):
+class CadCard(QWidget):
+    summary = Signal(str, str)          # short state and colour for the closed list entry
+
     def __init__(self, settings):
         super().__init__()
-        self.setObjectName("card")
         self.exe = Path(settings.value("cad_exe", str(DEFAULT_EXE)))
         self.worker = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("CAD-Zeichnung mit lokaler KI (MCP)"))
+        layout.setContentsMargins(0, 0, 0, 0)
         line = QHBoxLayout()
         self.button = QPushButton("Open CAD Studio öffnen")
         self.button.clicked.connect(self.open_editor)
@@ -153,6 +154,8 @@ class CadCard(QFrame):
     def say(self, text, color):
         self.status.setStyleSheet(f"color:{color};font-weight:600")
         self.status.setText(text)
+        word = {GREEN: "läuft", AMBER: "startet …", RED: "Fehler"}.get(color, "")
+        self.summary.emit(f"{text[0]} {word}", color)
 
     def open_editor(self):
         if self.worker and self.worker.isRunning():

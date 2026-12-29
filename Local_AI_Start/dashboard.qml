@@ -14,9 +14,20 @@ Rectangle {
     readonly property color cyan: "#22D3EE"
     readonly property color violet: "#8B5CF6"
     signal openConsole()
+    signal priceStep(int cents)
+    signal toggleDesk()
+    property bool deskOpen: false      // is the desktop window open? set by Python
+    signal savePrefs(string json)
+    property var prefs: ({})           // saved button order and loop time per tab
+    function store(key, values) {
+        var all = JSON.parse(JSON.stringify(prefs || {}))
+        all[key] = values
+        savePrefs(JSON.stringify(all))
+    }
     property int tab: 0
     readonly property var hw: d.hardware || ({})
     readonly property var sec: d.security || ({})
+    readonly property var pw: d.power || ({})
 
     component Card: Rectangle {
         color: root.card; border.color: root.edge; radius: 12
@@ -151,7 +162,7 @@ Rectangle {
         Repeater {
             model: ["Modell", "Experten", "Slots", "Hardware", "Security"]
             Rectangle {
-                width: 100; height: 32; radius: 8
+                width: Math.max(68, Math.min(100, (root.width - 270) / 5)); height: 32; radius: 8
                 color: root.tab === index ? "#1F3159" : "transparent"
                 border.color: root.tab === index ? root.cyan : root.edge
                 Label { anchors.centerIn: parent; text: modelData; font.bold: root.tab === index }
@@ -162,28 +173,49 @@ Rectangle {
         Label { visible: !!root.d.error; y: 8; text: "Fehler: " + root.d.error; color: "#FBBF24" }
     }
 
-    // ---------------------------------------------------------------- experts and slots
-    ExpertsPage {
-        visible: root.tab === 1
-        anchors.fill: parent; anchors.topMargin: 42
-        map: root.d.map || ({})
-        capacity: root.d.capacity || ({})
-        engineTitle: root.d.engineTitle || "Basalt"
-        share: root.d.share || ({})
+    Rectangle {                        // switch for the desktop window, top right of the tab row
+        anchors.right: parent.right
+        width: deskText.implicitWidth + 40; height: 32; radius: 8
+        color: root.deskOpen ? "#1F3159" : deskArea.containsMouse ? "#17264A" : "transparent"
+        border.color: root.deskOpen ? root.cyan : root.edge
+        Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 5
+                    color: root.deskOpen ? "#34D399" : "transparent"; border.color: root.deskOpen ? "#34D399" : root.muted }
+        Label { id: deskText; x: 28; anchors.verticalCenter: parent.verticalCenter; font.bold: root.deskOpen
+                text: root.deskOpen ? "Desktop: an" : "Desktop: aus"; color: root.deskOpen ? root.textColor : root.muted }
+        MouseArea { id: deskArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.toggleDesk() }
     }
-    Row {
-        id: slotRow
+
+    // ---------------------------------------------------------------- experts and slots
+    ViewBar {
+        id: expertsBar
+        visible: root.tab === 1
+        y: 40; width: parent.width
+        labels: ["Waben", "Matrix", "Zeitverlauf", "Netz", "Radar", "Galaxie", "Cockpit", "Datenfluss"]
+        target: experts
+        prefs: root.prefs.experts
+        onChanged: function(values) { root.store("experts", values) }
+    }
+    ExpertsPage {
+        id: experts
+        visible: root.tab === 1
+        anchors.fill: parent; anchors.topMargin: 76
+        engineTitle: root.d.engineTitle || "Basalt"
+        feed: root.d
+    }
+    ViewBar {
+        id: slotsBar
         visible: root.tab === 2
-        anchors.fill: parent; anchors.topMargin: 42
-        spacing: 10
-        Repeater {
-            model: root.d.slotCards || []
-            SlotCard {
-                slot_: modelData
-                height: slotRow.height
-                width: (slotRow.width - 10 * (root.d.slotCards.length - 1)) / Math.max(1, root.d.slotCards.length)
-            }
-        }
+        y: 40; width: parent.width
+        labels: ["Karten", "Cockpit", "Datenfluss", "Puls"]
+        target: slotViews
+        prefs: root.prefs.slots
+        onChanged: function(values) { root.store("slots", values) }
+    }
+    SlotsPage {
+        id: slotViews
+        visible: root.tab === 2
+        anchors.fill: parent; anchors.topMargin: 76
+        feed: root.d
     }
 
     // ---------------------------------------------------------------- hardware
@@ -194,6 +226,32 @@ Rectangle {
         Column {
             id: hardwarePage
             width: parent.width; spacing: 10
+            Row {
+                id: powerRow
+                width: parent.width; spacing: 10
+                readonly property real w: (width - 30) / 4
+                Tile { width: powerRow.w; title: "Strom GPU / eGPU"; value: root.pw.gpu || "–"; note: root.pw.gpuNote || ""
+                       accent: root.green }
+                Tile { width: powerRow.w; title: "Strom CPU"; value: root.pw.cpu || "–"; note: root.pw.cpuNote || ""
+                       accent: root.blue }
+                Tile { width: powerRow.w; title: "Summe"; value: root.pw.total || "–"; note: root.pw.totalNote || "" }
+                Tile { width: powerRow.w; title: "Heute"; accent: root.violet
+                       value: root.pw.today ? root.pw.today + "  ·  " + root.pw.todayCost : "–"; note: root.pw.session || "" }
+            }
+            Row {
+                anchors.right: parent.right; spacing: 6
+                Label { anchors.verticalCenter: parent.verticalCenter; color: root.muted; font.pixelSize: 12
+                        text: "Strompreis " + (root.pw.price || "–") }
+                Repeater {
+                    model: [-1, 1]
+                    Rectangle {
+                        width: 24; height: 22; radius: 6; color: "#0F1A36"; border.color: root.edge
+                        Label { anchors.centerIn: parent; text: modelData < 0 ? "−" : "+" }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.priceStep(modelData) }
+                    }
+                }
+            }
             Grid {
                 width: parent.width; columns: 4; spacing: 10
                 Repeater {
@@ -210,7 +268,7 @@ Rectangle {
                 }
             }
             Card {
-                width: parent.width; height: 130
+                width: parent.width; height: 160
                 Label { x: 14; y: 10; text: "CPU-Kerne (logisch)"; font.bold: true }
                 Row {
                     x: 14; y: 34; spacing: 4
@@ -220,7 +278,7 @@ Rectangle {
                             spacing: 3
                             readonly property real w: (hardwarePage.width - 28) / Math.max(1, root.hw.cores.length) - 4
                             Rectangle {
-                                width: parent.w; height: 68; radius: 4; color: "#1D2D52"
+                                width: parent.w; height: 98; radius: 4; color: "#1D2D52"
                                 Rectangle { anchors.bottom: parent.bottom; width: parent.width
                                             height: parent.height * modelData; radius: 4; color: "#22C55E" }
                             }

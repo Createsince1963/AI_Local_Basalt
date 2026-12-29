@@ -1,5 +1,8 @@
 """Hardware and security figures for the dashboard. Read-only: nothing is stopped, blocked or changed."""
+import functools
 import ipaddress
+import platform
+import re
 import subprocess
 import time
 from collections import deque
@@ -30,6 +33,71 @@ def gpu_stats():
                 "temp": temp, "power": power, "clock": clock}
     except Exception:
         return None
+
+
+def short_name(name):
+    """Drops vendor boilerplate: 'NVIDIA GeForce RTX 5070' -> 'RTX 5070'."""
+    name = re.sub(r"\((R|TM)\)|NVIDIA|GeForce|\d+-Core Processor|\bProcessor\b|\bCPU\b|(with|w/) Radeon.*|@.*", "", name or "")
+    return " ".join(name.split())
+
+
+@functools.lru_cache(maxsize=1)
+def cpu_name():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            return " ".join(winreg.QueryValueEx(key, "ProcessorNameString")[0].split())
+    except (ImportError, OSError):
+        return platform.processor() or "CPU"
+
+
+@functools.lru_cache(maxsize=1)
+def main_gpu_label():
+    """'RTX 5070 · 12 GB' as reported by nvidia-smi, '' without an NVIDIA card."""
+    gpu = gpu_stats()
+    return f"{short_name(gpu['name'])} · {round(gpu['total'])} GB" if gpu else ""
+
+
+@functools.lru_cache(maxsize=1)
+def hardware_names():
+    """Graphics cards and processor of this PC, read once."""
+    from desktop_widget import dxgi_adapters, integrated_adapter
+    found = integrated_adapter(dxgi_adapters())
+    gpu, cpu = main_gpu_label(), short_name(cpu_name())
+    igpu = short_name(found[1]) if found else ""
+    parts = [f"GPU {gpu}" if gpu else "", f"Intern {igpu}" if igpu else "", f"CPU {cpu}"]
+    return {"gpu": gpu, "igpu": igpu, "cpu": cpu, "line": "   |   ".join(p for p in parts if p)}
+
+
+# usable GB/s per lane and direction for each PCIe generation
+PCIE_LANE_GBS = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.969, 5: 3.938}
+
+
+def pcie_stats():
+    """Link state and momentary throughput of the first NVIDIA GPU (eGPU over OCuLink included), or None.
+
+    rx is what the GPU receives, tx what it sends back; both in MB/s, None if the driver does not report them.
+    """
+    def smi(*args):
+        return subprocess.run(["nvidia-smi", *args], capture_output=True, text=True, timeout=5,
+                              creationflags=NO_WINDOW).stdout
+
+    try:
+        line = smi("--query-gpu=pcie.link.gen.current,pcie.link.width.current",
+                   "--format=csv,noheader,nounits").splitlines()[0]
+        gen, width = (int(v) for v in line.split(","))
+    except Exception:
+        return None
+    link = {"gen": gen, "width": width, "max": PCIE_LANE_GBS.get(gen, 0) * width * 1000, "rx": None, "tx": None}
+    try:
+        for row in smi("dmon", "-s", "t", "-c", "1").splitlines():
+            parts = row.split()
+            if len(parts) >= 3 and parts[0] == "0":
+                link["rx"], link["tx"] = float(parts[1]), float(parts[2])
+                break
+    except Exception:
+        pass                                  # the link state alone is still worth showing
+    return link
 
 
 class Hardware:

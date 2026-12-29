@@ -15,5 +15,5 @@ if not "%~1"=="" (
   if not exist "%~dp0Workspace" mkdir "%~dp0Workspace"
   cd /d "%~dp0Workspace"
 )
-call "%ROOT%AI_CLI\Claude.bat" --profile Claude_protable
+call "%ROOT%AI_CLI\Claude.bat" --profile Claude_protable --new
 exit /b %ERRORLEVEL%

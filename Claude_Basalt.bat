@@ -9,6 +9,8 @@ set "TOOLS=D:\@AI Tools"
 set "PORT=8081"
 set "URL=http://127.0.0.1:%PORT%"
 set "MODEL=qwen4"
+rem The start window passes the chosen model (qwen4, gemma4, inkling2, glimmer25, glimmer20).
+if defined LOCALAI_MODEL set "MODEL=%LOCALAI_MODEL%"
 
 call :healthy
 if not errorlevel 1 goto ready
@@ -42,6 +44,8 @@ set "ANTHROPIC_DEFAULT_OPUS_MODEL=%MODEL%"
 set "ANTHROPIC_DEFAULT_SONNET_MODEL=%MODEL%"
 set "ANTHROPIC_DEFAULT_HAIKU_MODEL=%MODEL%"
 set "CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072"
+rem Muse Glimmer only fits the 12 GB card with a 64K context (basalt_config.json).
+if /i "%MODEL:~0,7%"=="glimmer" set "CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536"
 set "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16384"
 set "CLAUDE_CODE_EFFORT_LEVEL=medium"
 set "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
@@ -54,7 +58,7 @@ if not "%~1"=="" (
   if not exist "%~dp0Workspace" mkdir "%~dp0Workspace"
   cd /d "%~dp0Workspace"
 )
-call "%TOOLS%\AI_CLI\Claude.bat" --profile Claude_protable
+call "%TOOLS%\AI_CLI\Claude.bat" --profile Claude_protable --new
 exit /b %ERRORLEVEL%
 
 :healthy

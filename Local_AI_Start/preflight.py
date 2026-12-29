@@ -1,4 +1,4 @@
-"""Check of free RAM and VRAM before a model server starts. Nothing is closed or emptied without a click."""
+"""Steps 1 and 2 of every model start: measure RAM and VRAM and free memory, shown in the loading dialog."""
 import json
 import os
 import subprocess
@@ -6,11 +6,12 @@ import urllib.request
 
 import psutil
 from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QMessageBox
 
 # Estimated free memory in GB an engine needs to load without trouble; adjust if your models differ.
-NEEDS = {"basalt": {"ram": 14, "vram": 9}, "strata": {"ram": 14, "vram": 9}}
-COMFY_URL = "http://127.0.0.1:8188"
+NEEDS = {"basalt": {"ram": 15.5, "vram": 9}, "strata": {"ram": 14, "vram": 9}}
+COMFY_PORTS = (8188, 8190)
+# Programs closed automatically when memory is short (asked to close, never forced). Edit to taste.
+AUTO_CLOSE = ("chrome.exe",)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -49,68 +50,96 @@ def gpu_programs():
     return sorted({n for n in names if n and not n.startswith("[")})
 
 
-def comfy_running():
+def comfy_running(port):
     try:
-        with urllib.request.urlopen(f"{COMFY_URL}/system_stats", timeout=1) as response:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/system_stats", timeout=1) as response:
             return "devices" in json.load(response)
     except Exception:
         return False
 
 
-def comfy_unload():
+def comfy_unload(port):
     """Asks ComfyUI to unload its models; ComfyUI itself keeps running."""
-    request = urllib.request.Request(f"{COMFY_URL}/free", data=b'{"unload_models":true,"free_memory":true}',
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/free",
+                                     data=b'{"unload_models":true,"free_memory":true}',
                                      headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(request, timeout=5):
         pass
 
 
-def shortage(key, ram, vram):
-    need, lines = NEEDS[key], []
-    if ram < need["ram"]:
-        lines.append(f"RAM: {ram:.1f} GB frei, empfohlen {need['ram']} GB")
-    if vram is not None and vram < need["vram"]:
-        lines.append(f"VRAM: {vram:.1f} GB frei, empfohlen {need['vram']} GB")
-    return lines
+def close_program(name):
+    """Asks the program to close, as its close button would. Never forced, so it can still ask to save."""
+    subprocess.run(["taskkill", "/IM", name], capture_output=True, timeout=10, creationflags=NO_WINDOW)
 
 
-def ask(parent, title, lines, comfy, note):
-    """Shows the dialog; returns 'start', 'unload' or 'cancel'."""
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Warning)
-    box.setWindowTitle(f"{title}: Speicher ist knapp")
-    text = "\n".join(lines) + "\n\nGrößte RAM-Verbraucher:\n"
-    text += "\n".join(f"   {name}   {size:.1f} GB" for name, size in top_ram())
-    programs = gpu_programs()
-    if programs:
-        text += "\n\nProgramme auf der GPU:\n   " + ", ".join(programs)
-    box.setText(text + (f"\n\n{note}" if note else ""))
-    start = box.addButton("Trotzdem starten", QMessageBox.AcceptRole)
-    unload = box.addButton("ComfyUI-Modelle entladen", QMessageBox.ActionRole) if comfy else None
-    cancel = box.addButton("Abbrechen", QMessageBox.RejectRole)
-    box.setDefaultButton(cancel)
-    box.setEscapeButton(cancel)
-    box.exec()
-    clicked = box.clickedButton()
-    return "start" if clicked is start else "unload" if unload and clicked is unload else "cancel"
+def wait_until_settled(min_s=3, max_s=30, tolerance=0.2, stop=lambda: False):
+    """Waits until free RAM and VRAM stop changing: Windows releases them a moment after a server has ended.
 
-
-def check_before_start(parent, key, title):
-    """True when the server may start: enough memory, or the user chose to start anyway."""
-    note = ""
-    while True:
-        lines = shortage(key, *free_memory())
-        if not lines:
-            return True
-        choice = ask(parent, title, lines, comfy_running(), note)
-        if choice != "unload":
-            return choice == "start"
-        try:
-            comfy_unload()
-        except OSError as err:
-            note = f"Entladen fehlgeschlagen: {err}"
-            continue
-        loop = QEventLoop()               # give ComfyUI a moment, the window stays responsive
-        QTimer.singleShot(3000, loop.quit)
+    Returns after at least min_s seconds once three samples in a row differ by less than tolerance GB,
+    and after max_s seconds at the latest. The window stays responsive.
+    """
+    samples = []
+    for second in range(1, max_s + 1):
+        loop = QEventLoop()
+        QTimer.singleShot(1000, loop.quit)
         loop.exec()
-        note = "ComfyUI wurde zum Entladen aufgefordert. Läuft dort ein Auftrag, wird erst danach Speicher frei."
+        if stop():
+            return
+        ram, vram = free_memory()
+        samples = (samples + [(ram, vram or 0)])[-3:]
+        if second >= min_s and len(samples) == 3 and all(max(v) - min(v) < tolerance for v in zip(*samples)):
+            return
+
+
+def free_steps():
+    """(description, action) pairs, the harmless ones first."""
+    for port in COMFY_PORTS:
+        if comfy_running(port):
+            yield f"ComfyUI-Modelle entladen (Port {port})", lambda p=port: comfy_unload(p)
+    running = {(p.info["name"] or "").lower() for p in psutil.process_iter(["name"])}
+    for name in AUTO_CLOSE:
+        if name.lower() in running:
+            yield f"{name} schließen", lambda n=name: close_program(n)
+
+
+def memory_values(need):
+    """Current figures for the dialog and whether they are sufficient."""
+    ram, vram = free_memory()
+    values = {"free_ram": (ram, psutil.virtual_memory().total / 2**30, need["ram"])}
+    try:
+        total = float(nvidia("--query-gpu=memory.total")[0]) / 1024
+    except (IndexError, ValueError):
+        total = None
+    if vram is not None and total:
+        values["free_vram"] = (vram, total, need["vram"])
+    return values, all(free >= needed for free, _, needed in values.values())
+
+
+def check_before_start(card, key, title):
+    """Runs steps 1 and 2 in the loading dialog; False only when the user cancels."""
+    need, stop = NEEDS[key], lambda: card.cancelled
+    card.begin_memory(title)
+    wait_until_settled(stop=stop)
+    values, enough = memory_values(need)
+    done = []
+    card.show_memory(0, "Speicher gemessen.", enough, values)
+    if not enough:
+        for text, action in free_steps():
+            if stop():
+                return False
+            card.show_memory(1, "  ·  ".join(done + [text + " …"]), enough, values)
+            try:
+                action()
+                done.append(text)
+            except (OSError, subprocess.SubprocessError) as err:
+                done.append(f"{text} fehlgeschlagen: {err}")
+            wait_until_settled(stop=stop)
+            values, enough = memory_values(need)
+            if enough:
+                break
+    if stop():
+        return False
+    result = "Speicher reicht." if enough else "Mehr lässt sich nicht automatisch freimachen, es wird trotzdem geladen."
+    card.show_memory(1, "  ·  ".join(done + [result]), enough, values)
+    wait_until_settled(min_s=2, max_s=2, stop=stop)      # leave the result readable for a moment
+    return not stop()

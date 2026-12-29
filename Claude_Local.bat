@@ -9,6 +9,8 @@ if not exist "%ROOT%AI_CLI\Claude.bat" echo ERROR: %ROOT%AI_CLI\Claude.bat not f
 set "PORT=8080"
 set "URL=http://127.0.0.1:%PORT%"
 set "MODEL=qwen4-35b-a3b-compact"
+rem The start window passes the model name from the Strata run config.
+if defined LOCALAI_MODEL set "MODEL=%LOCALAI_MODEL%"
 
 call :healthy
 if not errorlevel 1 goto ready
@@ -53,7 +55,7 @@ if not "%~1"=="" (
   if not exist "%~dp0Workspace" mkdir "%~dp0Workspace"
   cd /d "%~dp0Workspace"
 )
-call "%ROOT%AI_CLI\Claude.bat" --profile Claude_protable
+call "%ROOT%AI_CLI\Claude.bat" --profile Claude_protable --new
 exit /b %ERRORLEVEL%
 
 :healthy

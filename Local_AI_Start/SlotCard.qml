@@ -5,7 +5,11 @@ Rectangle {
     id: card
     property var slot_: ({})
     readonly property color muted: "#8696B3"
-    radius: 10; color: "#111B36"; border.color: "#1F2A44"
+    radius: 12; border.color: "#22305A"; clip: true
+    gradient: Gradient {
+        GradientStop { position: 0; color: "#0E182E" }
+        GradientStop { position: 1; color: "#14244A" }
+    }
 
     component Head: Text { color: "#8696B3"; font.pixelSize: 11; font.letterSpacing: 1.5; font.bold: true }
     component Figure: Text { color: "#E8EFFB"; font.pixelSize: 14 }
@@ -36,7 +40,12 @@ Rectangle {
         Figure { text: card.slot_.context || "" }
         Rectangle {
             width: parent.width; height: 7; radius: 3; color: "#1D2D52"
-            Rectangle { width: parent.width * (card.slot_.contextShare || 0); height: 7; radius: 3; color: "#C3CBDA" }
+            Rectangle { width: parent.width * (card.slot_.contextShare || 0); height: 7; radius: 3
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "#22D3EE" }
+                            GradientStop { position: 1; color: "#8B5CF6" }
+                        } }
         }
         Lines { width: parent.width; model: card.slot_.cache || [] }
 
@@ -47,7 +56,7 @@ Rectangle {
             Repeater {
                 model: card.slot_.accept || []
                 Rectangle {
-                    anchors.bottom: parent.bottom; color: "#7F8999"; radius: 1
+                    anchors.bottom: parent.bottom; color: "#3B82F6"; radius: 1
                     width: (card.width - 28) / Math.max(1, card.slot_.accept.length) - 3
                     height: Math.max(2, 36 * modelData)
                 }
@@ -66,7 +75,7 @@ Rectangle {
                     Repeater {
                         model: 18
                         Text { text: "⬢"; font.pixelSize: 14
-                               color: (parent.line * 18 + index) < Math.round((card.slot_.vram || 0) * 54) ? "#C3CBDA" : "#4A5468" }
+                               color: (parent.line * 18 + index) < Math.round((card.slot_.vram || 0) * 54) ? "#8B5CF6" : "#2A3D6B" }
                     }
                 }
             }
