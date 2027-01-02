@@ -34,7 +34,7 @@ class TabletPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setSpacing(14)
-        intro = QLabel("Wissensquiz und Millionenleiter auf dem Tablet spielen. PC und Tablet müssen im selben "
+        intro = QLabel("Wissensquiz und Wer wird Millionär auf dem Tablet spielen. PC und Tablet müssen im selben "
                        "Heimnetz sein. Fragt Windows beim ersten Start nach der Firewall, nur „Private Netzwerke“ "
                        "erlauben.")
         intro.setWordWrap(True)

@@ -6,12 +6,16 @@ The connection is plain HTTP, so it is meant for the home network and not for th
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import quiz_mobile
+import quiz_sound
+import quiz_voice
 from quiz_page import PAGE
 
 MAX_BODY = 4096
@@ -34,14 +38,21 @@ def addresses():
     return [a for a in dict.fromkeys(found) if not a.startswith(("127.", "169.254."))]
 
 
+SOUND_ROUTES = {f"/sounds/wwm/{name}.mp3": name for name in quiz_sound.NAMES}
+
+
 class Access:
     """PIN check with a pause after repeated wrong entries."""
 
-    def __init__(self):
-        self.pin = f"{secrets.randbelow(10**6):06d}"
+    def __init__(self, pin=""):
+        self.pin = pin or self.new_pin()             # "pin": a fixed one chosen in the program window
         self.tokens = set()
         self.failures, self.locked_until = 0, 0.0
         self.lock = threading.Lock()
+
+    @staticmethod
+    def new_pin():
+        return f"{secrets.randbelow(10**6):06d}"
 
     def login(self, pin):
         """A token for the right PIN, else the reason why not."""
@@ -57,6 +68,11 @@ class Access:
             token = secrets.token_urlsafe(24)
             self.tokens.add(token)
             return token, ""
+
+
+def browser_page(page):
+    """The plain browser access has no duel and school, so their tabs are left out."""
+    return re.sub(r'<a href="/(duell|schule)".*?</a>', "", page, flags=re.S).encode()
 
 
 def local_client(address):
@@ -96,13 +112,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send(401, {"error": "Bitte PIN eingeben."})
         return False
 
+    def send_sound(self):
+        "Answer a request for a recorded sound; False if the path is something else."
+        name = SOUND_ROUTES.get(self.path.split("?")[0])
+        if name is None:
+            return False
+        file = quiz_sound.RECORDED / f"{name}.mp3"
+        if file.is_file():
+            self.send(200, file.read_bytes(), "audio/mpeg")
+        else:
+            self.send(404, {"error": "Nicht gefunden."})
+        return True
+
     def do_GET(self):
-        if not self.allowed():
+        if not self.allowed() or self.send_sound():
             return
         if self.path == "/favicon.ico":                  # browsers ask for it on their own
             self.send(204, b"", "image/x-icon")
         elif self.path == "/":
-            self.send(200, PAGE.encode(), "text/html; charset=utf-8")
+            self.send(200, browser_page(PAGE), "text/html; charset=utf-8")
+        elif self.path in quiz_mobile.PAGES:
+            self.send(200, browser_page(quiz_mobile.PAGES[self.path]), "text/html; charset=utf-8")
+        elif self.path.split("?")[0] in ("/api/estimate", "/api/travel", "/api/places"):
+            if self.authorised():
+                self.send(200, quiz_mobile.api(self.path))
         elif self.path == "/api/state":
             if self.authorised():
                 self.server.game.expire()
@@ -132,8 +165,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         game = self.server.game
         game.expire()
+        if self.path == "/api/voice":
+            language = (game.game or {}).get("bank_language", "Deutsch")
+            status, body, kind = quiz_voice.answer(request, game.view(), language, hold=game.hold)
+            self.send(status, body, *([kind] if kind else []))
+            return
         actions = {"/api/start": lambda: game.start(request),
-                   "/api/answer": lambda: game.answer(request.get("number"), request.get("choice")),
+                   "/api/answer": lambda: game.answer(request.get("number"), request.get("choice"),
+                                                       request.get("estimate"), request.get("bc")),
                    "/api/next": lambda: game.next(request.get("number")),
                    "/api/joker": lambda: game.joker(request.get("number"), request.get("kind")),
                    "/api/quit": game.quit}

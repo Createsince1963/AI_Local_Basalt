@@ -27,7 +27,7 @@ from jarvis_panel import JarvisCard
 from model_strengths import strengths_text
 from tile_icons import engine_icon, model_pixmap
 from preflight import check_before_start
-from live_view import LivePoller, LiveView
+from live_view import LivePoller, LiveView, connect_power
 from load_view import LoadCard
 from sections import SectionList
 from splash import HeaderLogo, Splash
@@ -474,8 +474,7 @@ class Window(QMainWindow):
                                       {k: (e["title"], e["port"]) for k, e in ENGINES.items()}, BASE.anchor or "/")
         self.live_poller.data.connect(self.live.update_data)
         self.live_poller.data.connect(self.on_live)
-        if self.live.rootObject() is not None:
-            self.live.rootObject().priceStep.connect(self.live_poller.meter.price_step)
+        connect_power(self.live.rootObject(), self.live_poller.meter)
 
         start, start_lay = card()               # folder and all start/stop buttons in one block
         start_lay.setSpacing(6)
@@ -519,7 +518,7 @@ class Window(QMainWindow):
         self.school = SchoolCard(self.test_target, HERE)
         tools.add("Schule: lernen, prüfen, Test schreiben", self.school)
         self.quiz = QuizCard(self.test_target, HERE)
-        tools.add("Quiz Laura: Wissen, Millionenleiter, Sprachen", self.quiz)
+        tools.add("Quiz Laura: Wissen, Wer wird Millionär, Sprachen", self.quiz)
         self.app_hub = AppCard(self.test_target, HERE)
         tools.add("Handy-App: Quiz, Duell, Schule, Jarvis im WLAN", self.app_hub)
         self.jarvis = JarvisCard(self.test_target, lambda: self.start_server(self.current()), HERE)
@@ -641,7 +640,9 @@ class Window(QMainWindow):
                 return other
         return None
 
-    def start_server(self, model):
+    def start_server(self, model, card=None):
+        """`card`: loading dialog of a sub window; default is the one of the main window."""
+        card = card or self.load
         key = MODELS[model]["engine"]
         e = ENGINES[key]
         other = self.busy_engine(key)
@@ -663,21 +664,21 @@ class Window(QMainWindow):
             return False
         self.checking = True
         try:
-            allowed = check_before_start(self.load, key, MODELS[model]["title"]) and not self.closing
+            allowed = check_before_start(card, key, MODELS[model]["title"]) and not self.closing
         finally:
             self.checking = False
         if not allowed:
-            self.load.hide()
+            card.hide()
             self.say("Start abgebrochen.", AM)
             return False
         try:
             if key == "strata":
-                self.load.close_soon()
+                card.close_soon()
                 bat = STRATA_START
                 command, cwd = f'cmd /s /c ""{bat}""', str(bat.parent)
             else:
                 select_first(model)
-                self.load.begin(MODELS[model]["title"])
+                card.begin(MODELS[model]["title"])
                 command, cwd = r'cmd /s /c "bin\basalt.exe serve --config basalt_config.json"', str(BASE / "Basalt")
             # no console window: the server's output goes to a log file, a new start overwrites it
             log = HERE / "logs" / f"{key}_server.log"
@@ -686,7 +687,7 @@ class Window(QMainWindow):
                 self.procs[key] = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
                                                    stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         except (OSError, ValueError, KeyError) as err:
-            self.load.fail(str(err))
+            card.fail(str(err))
             self.say(f"Start fehlgeschlagen: {err}", RD)
             return False
         self.say(f"{MODELS[model]['title']} startet im Hintergrund. Das Laden kann einige Minuten dauern.", CY)
@@ -751,8 +752,9 @@ class Window(QMainWindow):
             return
         self.say(f"Claude gestartet in {folder}" + (f"  ·  {warning}" if warning else ""), AM if warning else GR)
 
-    def stop_server(self):
-        key = self.engine()
+    def stop_server(self, key=None, parent=None):
+        """Stop `key` (default: the selected engine). `parent` owns the confirmation of sub windows."""
+        key = key or self.engine()          # the clicked signal passes False
         title = ENGINES[key]["title"]
         proc = self.procs.get(key)
         try:
@@ -766,7 +768,7 @@ class Window(QMainWindow):
                     return
                 names = ", ".join(f"{p.name()} (PID {p.pid})" for p in targets)
                 answer = QMessageBox.question(
-                    self, f"{title} stoppen",
+                    parent or self, f"{title} stoppen",
                     f"{title} wurde nicht von diesem Fenster gestartet.\n\nBeenden: {names}\n\n"
                     "Laufende Claude-Sitzungen auf diesem Server verlieren die Verbindung. Jetzt stoppen?")
                 if answer != QMessageBox.Yes:

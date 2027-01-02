@@ -32,7 +32,7 @@ EN = {
     "↺  Fragenverlauf zurücksetzen": "↺  Reset question history",
     "Zuerst die laufende Runde beenden.": "Finish the current round first.",
     "Name eintippen, dann Enter": "Type a name, then Enter", "➕  Neuer Name": "➕  New name",
-    "Endstand": "Final score", "Fragen dieser Runde": "Questions of this round",
+    "Endstand": "Final score", "Richtig je Stufe (alle Runden)": "Right answers per stage (all rounds)", "Schätzen": "Estimate", "Bestenliste": "Leaderboard",
     "Bestwerte aller Profile": "Best scores of all profiles", "▶  Neue Runde": "▶  New round",
     "Schließen": "Close", "neu": "new", "Diese Frage": "This question",
     "Wessen Fragenverlauf zurücksetzen?": "Reset whose question history?",
@@ -45,7 +45,7 @@ EN = {
     "Beenden": "Finish", "Als CSV exportieren": "Export as CSV", "Spieler": "Player", "Zeit": "Time",
     "Richtig": "Correct", "Punkte / Gewinn": "Points / winnings", "Alle": "All",
     # values of the drop-downs
-    "Punkte-Quiz": "Points quiz", "Quiz auf Zeit": "Timed quiz", "Millionenleiter": "Million ladder",
+    "Punkte-Quiz": "Points quiz", "Quiz auf Zeit": "Timed quiz", "Wer wird Millionär": "Who Wants to Be a Millionaire",
     "Vorrat, Rest von der KI": "Stock, rest from AI", "Nur Vorrat": "Stock only", "Nur neu von der KI": "New from AI only",
     "Anfänger": "Beginner", "Normal": "Normal", "Spezialist": "Specialist", "Besserwisser": "Know-it-all",
     "Unmöglich": "Impossible",
@@ -56,7 +56,7 @@ EN = {
     "✎  Andere Sprache …": "✎  Other language …", "✎  Eigener Bereich …": "✎  Own topic …",
     "Allgemeinwissen": "General knowledge", "Hauptstädte der Welt": "World capitals", "Geographie": "Geography",
     "Fußball-Bundesliga": "Bundesliga football", "Sport": "Sports", "Mathematik": "Mathematics",
-    "Sprachen erraten": "Guess the language", "Natur und Tiere": "Nature and animals", "Geschichte": "History",
+    "Sprachen erraten": "Guess the language", "Schätzfragen": "Estimates", "Urlaubssätze": "Holiday phrases", "Geo-Quiz weltweit": "World geography data", "Natur und Tiere": "Nature and animals", "Geschichte": "History",
     "Wissenschaft und Technik": "Science and technology", "Weltall": "Space", "Musik": "Music",
     "Film und Bücher": "Films and books", "Kunst und Kultur": "Art and culture",
     "Biologie": "Biology", "Länder und Welt": "Countries and the world", "Mode": "Fashion",
@@ -99,20 +99,43 @@ EN = {
     # painted texts
     "Runden": "Rounds", "Bestwert": "Best", "Serie": "Streak", "Punkte": "Points", "PUNKTE": "POINTS",
     "EURO (SPIEL)": "EURO (PLAY)", "Fragen": "Questions", "Restzeit": "Time left", "Verlauf in %": "Trend in %",
+    "Dein Bestwert": "Your best", "Ø Gewinn": "Ø winnings", "Ø Punkte": "Ø points", "Letzte Runde": "Last round",
+    "Trefferquote": "Hit rate", "Gewinn gesamt": "Total winnings", "Beste Runde": "Best round",
+    "Familienrekord": "Family record", "🔊  Ton": "🔊  Sound", "Punkte gesamt": "Total points", "richtige Antworten": "correct answers", "gespielt": "played",
     "FORTSCHRITT IN PROZENT": "PROGRESS IN PERCENT", "Noch keine Ergebnisse.": "No results yet.",
-    "AI-Joker": "AI joker", "Publikum": "Audience", "PUBLIKUMSJOKER (simuliert)": "AUDIENCE JOKER (simulated)",
+    "AI-Joker": "AI joker", "Publikum": "Audience", "Schätzfrage": "Estimate question", "Frage tauschen": "Swap question", "Tauschen": "Swap", "Hinweis": "Hint",
+    "Wähle 3 Joker": "Pick 3 jokers", "Wähle 4 Joker": "Pick 4 jokers",
+    "Spezialedition bis 1.500.000 € (4 Joker)": "Special edition up to 1,500,000 € (4 jokers)",
+    "Sicherheitsstufen": "Safe amounts", "Spiel starten": "Start game",
+    "Bitte zwei verschiedene Sicherheitsstufen wählen.": "Please pick two different safe amounts.", "Joker wählen": "Pick jokers", "PUBLIKUMSJOKER (simuliert)": "AUDIENCE JOKER (simulated)",
     # tablet tab
-    "Wissensquiz und Millionenleiter auf dem Tablet spielen. PC und Tablet müssen im selben Heimnetz sein. Fragt Windows beim ersten Start nach der Firewall, nur „Private Netzwerke“ erlauben.":
+    "Wissensquiz und Wer wird Millionär auf dem Tablet spielen. PC und Tablet müssen im selben Heimnetz sein. Fragt Windows beim ersten Start nach der Firewall, nur „Private Netzwerke“ erlauben.":
         "Play the knowledge quiz and the million ladder on a tablet. PC and tablet must be in the same home network. If Windows asks about the firewall at the first start, allow “Private networks” only.",
     "Port": "Port", "📱  Tablet-Zugang starten": "📱  Start tablet access",
     "■  Tablet-Zugang beenden": "■  Stop tablet access", "Keine Netzwerkadresse gefunden.": "No network address found.",
     "Tablet-Zugang läuft, bis du ihn beendest oder das Programm schließt.": "Tablet access runs until you stop it or close the program.",
     "Tablet-Zugang beendet.": "Tablet access stopped.",
 }
+EN.update({"Scherzfragen": "Riddles", "Sprachen der Welt": "World languages", "Scherzfragen & Rätsel": "Riddles & jokes",
+           "Weitere Rätsel": "More riddles", "Alle Unterkategorien": "All subcategories", "Klassiker": "Classics",
+           "Fangfragen": "Trick questions", "Wortspiele": "Word play", "Logik & Denkfallen": "Logic traps",
+           "Tier-Scherzfragen": "Animal riddles", "Knifflige Alltagsfragen": "Tricky everyday questions",
+           "Gemischte Scherzfragen": "Mixed riddles", "Rätsel": "Riddles", "Kinderrätsel": "Children's riddles",
+           "Logikrätsel": "Logic puzzles", "Matherätsel": "Maths puzzles", "Teekesselchen": "Homonyms",
+           "Sprachen & Länder": "Languages & countries", "Weitere Sprachquizze": "More language quizzes",
+           "Alle Sprachfragen": "All language questions", "Mehrere auswählen": "Select several", "Auswahl leeren": "Clear selection", "Bitte mindestens einen Bereich antippen.": "Please tap at least one area.", "Amtssprachen": "Official languages", "Schriften": "Writing systems", "Sprecherzahlen": "Speaker numbers",
+           "Noch keine Fragen in diesem Bereich.": "No questions in this area yet."})
 EN.update({'Reisen und Tourismus': 'Travel and tourism', 'Business English (High Skill)': 'Business English (high skill)', 'Portugiesisch': 'Portuguese', 'Niederländisch': 'Dutch', 'Polnisch': 'Polish', 'Türkisch': 'Turkish', 'Griechisch': 'Greek', 'Russisch': 'Russian', 'Schwedisch': 'Swedish', 'Norwegisch': 'Norwegian', 'Dänisch': 'Danish', 'Finnisch': 'Finnish', 'Tschechisch': 'Czech', 'Ungarisch': 'Hungarian', 'Kroatisch': 'Croatian', 'Japanisch': 'Japanese', 'Arabisch': 'Arabic'})
 EN.update({'Finanzen und Geld': 'Finance and money', 'Pharma': 'Pharma', 'Chemie': 'Chemistry', 'Gesetze': 'Laws', 'EU-Recht': 'EU law', 'Berge': 'Mountains', 'Alpen': 'Alps', 'Schulbildung': 'School education', 'Straßenverkehr Deutschland': 'Road rules Germany', 'Straßenverkehr Frankreich': 'Road rules France', 'Straßenverkehr Italien': 'Road rules Italy', 'Straßenverkehr Schweiz': 'Road rules Switzerland'})
 EN.update({"Pop-Songs": "Pop songs", "Klassik": "Classical music", "Gesundheit und Fitness": "Health and fitness",
            "Gesamtzeit (+5 %)": "Total time (+5 %)"})
+EN.update({"Flaggen": "Flags", "Redensarten": "Idioms", "Berühmte Zitate": "Famous quotes", "Zitate: Wann?": "Quotes: when?",
+           "Schätzfragen": "Estimates", "Antwortart": "Answer type", "4 Antworten": "4 answers",
+           "Zahl eingeben": "Type a number", "🧩  Quiz aus JSON importieren": "🧩  Import quiz from JSON",
+           "🏳  Flaggenübersicht": "🏳  Flag overview", "Flaggenübersicht": "Flag overview",
+           "Land oder Erdteil suchen …": "Search country or continent …",
+           "⬇  Alle Flaggen speichern …": "⬇  Save all flags …", "Schätzen  ✔": "Guess  ✔",
+           "Deine Schätzung als Zahl": "Your estimate as a number"})
 EN[quiz_countries.SPORT_MENU] = "Sports ▸ group ▸ sport"
 EN.update(quiz_countries.ENGLISH_GROUPS)
 EN.update({de: en for sports in quiz_countries.SPORTS.values() for de, (en, _) in sports.items()})

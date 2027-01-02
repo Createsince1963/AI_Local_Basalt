@@ -1,12 +1,29 @@
 """Painted score dashboard and progress chart for school and quiz, in the colours of the cockpit view."""
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QSizePolicy, QWidget
+
+import app_icons
 
 from splash import draw_text
 
 CYAN, VIOLET, GREEN, AMBER, RED = "#22D3EE", "#8B5CF6", "#22C55E", "#F59E0B", "#EF4444"
 INK, MUTED, EDGE, TRACK = "#E8EFFB", "#8A97BD", "#22305A", "#1D2D52"
+
+# icon of a tile by its label
+TILE_ICONS = {"Runden": "history", "Bestwert": "trophy", "Richtig": "target", "Serie": "flame", "Ø Ergebnis": "chart"}
+
+
+def draw_icon(p, rect, name, colour):
+    """Line icon of app_icons in a rounded badge."""
+    shade = QColor(colour)
+    shade.setAlpha(36)
+    p.setPen(QPen(QColor(colour), 1))
+    p.setBrush(shade)
+    p.drawRoundedRect(rect, rect.width() / 3.4, rect.width() / 3.4)
+    edge = rect.width() * 0.2
+    QSvgRenderer(app_icons.svg(name, colour).encode("utf-8")).render(p, rect.adjusted(edge, edge, -edge, -edge))
 
 
 def clock_text(seconds):
@@ -62,11 +79,52 @@ class ScoreBoard(QWidget):
         self.setFixedHeight(124)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.state = {}
+        self.slide = 0                          # which result of the info display is shown
+        self.fade = QVariantAnimation(self)
+        self.fade.setStartValue(0.0)
+        self.fade.setEndValue(1.0)
+        self.fade.setDuration(500)
+        self.fade.valueChanged.connect(lambda _: self.update())
+        self.turner = QTimer(self)
+        self.turner.timeout.connect(self.next_slide)
+        self.turner.start(3500)
         self.set_state()
 
-    def set_state(self, points="–", caption="Punkte", marks=(), tiles=(), trend=(), time_left=None, time_total=0):
+    def next_slide(self):
+        if self.isVisible() and len(self.state.get("slides", ())) > 1:
+            self.slide += 1
+            self.fade.stop()
+            self.fade.start()
+
+    def draw_slides(self, p, area, slides):
+        """One result at a time: caption, big value, a note, optionally a bar, and a dot per result."""
+        label, value, note, tone, share = slides[self.slide % len(slides)]
+        grown = float(self.fade.currentValue() or 0) if self.fade.state() == QVariantAnimation.Running else 1.0
+        p.save()
+        p.setOpacity(grown)
+        shift = (1 - grown) * 10
+        draw_text(p, area.adjusted(0, shift, 0, 0).adjusted(0, 0, 0, 18 - area.height()), self.words(label), 12, QColor(tone), 0.5)
+        draw_text(p, QRectF(area.left(), area.top() + 18 + shift, area.width(), 36), str(value), 28, QColor(INK))
+        draw_text(p, QRectF(area.left(), area.top() + 56 + shift, area.width(), 16), note, 11, QColor(MUTED))
+        if share is not None:
+            bar = QRectF(area.left() + 30, area.top() + 76, area.width() - 60, 6)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(TRACK))
+            p.drawRoundedRect(bar, 3, 3)
+            p.setBrush(QColor(tone))
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * max(0, min(1, share)) * grown, 6), 3, 3)
+        p.restore()
+        p.setPen(Qt.NoPen)
+        left = area.center().x() - (len(slides) - 1) * 5
+        for i in range(len(slides)):
+            p.setBrush(QColor(tone if i == self.slide % len(slides) else TRACK))
+            p.drawEllipse(QPointF(left + i * 10, area.top() + 90), 2.5, 2.5)
+
+    def set_state(self, points="–", caption="Punkte", marks=(), tiles=(), trend=(), time_left=None, time_total=0, ring=None,
+                  slides=()):
         self.state = {"points": points, "caption": caption, "marks": list(marks), "tiles": list(tiles),
-                      "trend": list(trend), "time_left": time_left, "time_total": time_total}
+                      "trend": list(trend), "time_left": time_left, "time_total": time_total, "ring": ring,
+                      "slides": list(slides)}
         self.update()
 
     def paintEvent(self, _event):
@@ -82,6 +140,9 @@ class ScoreBoard(QWidget):
         else:
             share = done / len(s["marks"]) if s["marks"] else 0
             color, big, small = VIOLET, f"{done}/{len(s['marks'])}" if s["marks"] else "–", "Fragen"
+        if s["ring"]:                                   # evaluation without a running round: (share, text, label)
+            share, big, small = s["ring"]
+            color = CYAN
         ring = QRectF(20, 12, 84, 84)
         p.setPen(QPen(QColor(TRACK), 8, Qt.SolidLine, Qt.FlatCap))
         p.drawEllipse(ring)
@@ -95,20 +156,27 @@ class ScoreBoard(QWidget):
         draw_text(p, QRectF(124, 16, 170, 50), str(s["points"]), 38, QColor(INK), 0, left)
         draw_text(p, QRectF(126, 68, 170, 20), self.words(s["caption"]), 12, QColor(MUTED), 1, left)
 
-        chart_w = 180 if self.width() > 800 else 0
+        wide = 280 if s["slides"] and self.width() > 1100 else 180
+        chart_w = wide if self.width() > 800 else 0
         x, room = 300, self.width() - 300 - chart_w - 20
         if s["tiles"]:
-            width = min(130, room / len(s["tiles"]) - 8)
+            width = min(160, room / len(s["tiles"]) - 8)
             for label, value, tone in s["tiles"]:
                 tile = QRectF(x, 18, width, 66)
                 p.setPen(QPen(QColor(EDGE), 1))
                 p.setBrush(QColor("#111C36"))
                 p.drawRoundedRect(tile, 10, 10)
                 p.fillRect(QRectF(x + 12, 18, width - 24, 3), QColor(tone))
-                draw_text(p, QRectF(x, 28, width, 18), self.words(label), 11, QColor(MUTED))
-                draw_text(p, QRectF(x, 48, width, 28), str(value), 19, QColor(INK))
+                inset = 0
+                if width >= 112:                          # narrow tiles keep their whole width for the text
+                    draw_icon(p, QRectF(x + 9, 36, 32, 32), TILE_ICONS.get(label, "bulb"), tone)
+                    inset = 38
+                draw_text(p, QRectF(x + inset, 28, width - inset, 18), self.words(label), 11, QColor(MUTED))
+                draw_text(p, QRectF(x + inset, 48, width - inset, 28), str(value), 19, QColor(INK))
                 x += width + 8
-        if chart_w:
+        if chart_w and s["slides"]:
+            self.draw_slides(p, QRectF(self.width() - chart_w - 16, 8, chart_w, 94), s["slides"])
+        elif chart_w:
             start = self.width() - chart_w - 16
             draw_text(p, QRectF(start, 10, chart_w, 16), self.words("Verlauf in %"), 11, QColor(MUTED))
             line_chart(p, QRectF(start + 6, 32, chart_w - 12, 56), s["trend"])

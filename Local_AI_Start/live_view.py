@@ -9,7 +9,7 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QThread, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtQuickWidgets import QQuickWidget
 
 from power_stats import PowerMeter
@@ -25,6 +25,30 @@ def fetch_json(port, path):
             return json.load(response)
     except Exception:  # server busy, stopped or answering with something else
         return None
+
+
+def connect_power(root, meter):
+    """Wires the energy controls of the dashboard to the meter and reports the connected screens."""
+    app = QGuiApplication.instance()
+
+    def screens(*_):
+        meter.set_screens([f"{s.manufacturer()} {s.model()}".strip() or s.name() for s in app.screens()])
+
+    def export():
+        try:
+            folder = meter.export_csv()
+        except OSError:          # e.g. the CSV file is still open in Excel
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    screens()
+    app.screenAdded.connect(screens)
+    app.screenRemoved.connect(screens)
+    if root is not None:
+        root.priceStep.connect(meter.price_step)
+        root.monitorStep.connect(meter.monitor_step)
+        root.toggleMonitor.connect(meter.toggle_monitor)
+        root.exportPower.connect(export)
 
 
 class LivePoller(QThread):

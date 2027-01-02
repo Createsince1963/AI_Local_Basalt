@@ -20,7 +20,9 @@ from redteam_panel import RedTeamPage
 from results_db import ResultsDB
 from test_views import VizPanel, quality_data, speed_data
 from speed_test import PROMPTS, Stopped, run_prompt
+from suite_panel import SUITES, SuitePage
 from theme import STYLE as EXTRA_STYLE, Header
+from tuning_tab import TuningTab
 from ui_common import GREEN, MUTED, RED, add_row, figure, table
 
 
@@ -75,10 +77,17 @@ class TestWindow(QWidget):
         tabs = QTabWidget()
         tabs.addTab(self.speed_page(), "Tempo")
         tabs.addTab(self.quality_page(), "Qualität (promptfoo)")
+        self.suites = []
+        for name, title, description in SUITES:
+            self.suites.append(SuitePage(self, name, title, description))
+            tabs.addTab(self.suites[-1], title)
         self.redteam = RedTeamPage(self)
         tabs.addTab(self.redteam, "Red Teaming")
         self.claude = ClaudePage(self)
         tabs.addTab(self.claude, "Claude")
+        self.tuning = TuningTab()
+        tabs.addTab(self.tuning, "Tuning")
+        tabs.currentChanged.connect(lambda i: tabs.widget(i) is self.tuning and self.showMaximized())
         tabs.currentChanged.connect(lambda _: self.claude.show_command(self.claude.titles.currentRow()))
         layout.addWidget(tabs)
         self.message = QLabel("Während eines Tests keine Claude-Sitzung auf demselben Server benutzen.")
@@ -89,6 +98,9 @@ class TestWindow(QWidget):
         self.load_history()
         self.load_last_results()
         self.refresh_head()
+        self.head_timer = QTimer(self)          # the server may become ready while this window is open
+        self.head_timer.timeout.connect(self.refresh_head)
+        self.head_timer.start(1000)
 
     def speed_page(self):
         page = QWidget()
@@ -164,7 +176,8 @@ class TestWindow(QWidget):
         self.head.set_info(f"{t['title']}  ·  Port {t['port']}  ·  {state}")
 
     def busy(self):
-        return bool((self.worker and self.worker.isRunning()) or self.eval or self.redteam.process)
+        return bool((self.worker and self.worker.isRunning()) or self.eval or self.redteam.process
+                    or any(page.process for page in self.suites))
 
     def ready_target(self):
         self.refresh_head()
@@ -379,6 +392,9 @@ class TestWindow(QWidget):
 
     def shutdown(self):
         self.redteam.stop()
+        for page in self.suites:
+            page.stop()
+        self.tuning.shutdown()
         if self.viewer:
             self.viewer.kill()
             self.viewer.waitForFinished(3000)

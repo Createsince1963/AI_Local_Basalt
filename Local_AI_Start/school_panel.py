@@ -256,7 +256,7 @@ class SchoolWindow(QWidget):
 
         self.setObjectName("tests")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setWindowTitle("Local AI Start – Schule Klasse 9")
+        self.setWindowTitle("Local AI Start – Schule ab Klasse 9")
         self.setStyleSheet(STYLE)
         self.resize(1180, 900)
         layout = QVBoxLayout(self)                     # full width: the window is used full screen
@@ -301,7 +301,7 @@ class SchoolWindow(QWidget):
         self.practice_feedback.document().documentLayout().documentSizeChanged.connect(    # no inner scrolling
             lambda size: self.practice_feedback.setMinimumHeight(max(150, int(size.height()) + 30)))
         self.tabs.currentChanged.connect(self.tab_opened)
-        for box in (self.subject, self.area, self.level, self.kind):
+        for box in (self.subject, self.area, self.level, self.klasse, self.kind):
             box.currentTextChanged.connect(self.selection_changed)
         self.topic.activated.connect(self.selection_changed)
         self.topic.lineEdit().returnPressed.connect(self.selection_changed)
@@ -309,7 +309,7 @@ class SchoolWindow(QWidget):
         self.time_refresh = QTimer(self)
         self.time_refresh.timeout.connect(self.show_work_time)
         self.time_refresh.start(5000)
-        self.keep_wheel(self.profile, self.subject, self.area, self.topic, self.level, self.source, self.kind,
+        self.keep_wheel(self.profile, self.subject, self.area, self.topic, self.level, self.klasse, self.source, self.kind,
                         self.count.spin, self.limit.spin, self.writing.language, self.writing.kind,
                         self.writing.stored)
         QShortcut(QKeySequence("F11"), self).activated.connect(self.toggle_full_screen)
@@ -329,6 +329,8 @@ class SchoolWindow(QWidget):
         self.level = QComboBox()
         self.level.addItems(list(ai.LEVEL_HINTS))
         self.level.setCurrentText("Normal")
+        self.klasse = QComboBox()
+        self.klasse.addItems(ai.GRADES)
         self.source = QComboBox()
         self.source.addItems(["Vorrat, Rest von der KI", "Nur Vorrat", "Nur neu von der KI"])
         for box in (self.subject, self.area, self.topic):
@@ -349,7 +351,7 @@ class SchoolWindow(QWidget):
         self.import_button.setMenu(imports)
         more = group(self.import_button, more)
         fields = (("Wer lernt?", self.profile), ("Fach", self.subject), ("Lernbereich", self.area),
-                  ("Thema", self.topic), ("Stufe", self.level), ("Fragen aus", self.source))
+                  ("Thema", self.topic), ("Stufe", self.level), ("Fragen aus", self.source), ("Klasse", self.klasse))
         for name, box in fields:
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(10)
@@ -362,7 +364,7 @@ class SchoolWindow(QWidget):
         return rows
 
     def place_fields(self, columns):
-        """All selection fields in one row (columns=7) or wrapped into two (columns=4)."""
+        """All selection fields in one row (columns=8) or wrapped into two (columns=4)."""
         if columns == self.columns:
             return
         self.columns, grid = columns, self.field_rows
@@ -371,7 +373,7 @@ class SchoolWindow(QWidget):
         for i, widget in enumerate([*self.shown_fields, self.more]):
             align = Qt.AlignLeft | Qt.AlignBottom if widget is self.more else Qt.Alignment()
             grid.addWidget(widget, i // columns, i % columns, align)
-        for column in range(7):
+        for column in range(8):
             grid.setColumnStretch(column, 1 if column < min(columns, len(self.shown_fields)) else 0)
 
     def fields_for(self, writing):
@@ -386,7 +388,7 @@ class SchoolWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.place_fields(7 if self.width() >= 1400 else 4)
+        self.place_fields(8 if self.width() >= 1400 else 4)
 
     # -------------------------------------------------------- mouse wheel
     def keep_wheel(self, *widgets):
@@ -503,6 +505,7 @@ class SchoolWindow(QWidget):
         self.area.setCurrentText(last.get("area", ""))
         self.topic.setCurrentText(last.get("topic", ""))
         self.level.setCurrentText(last.get("level", "Normal"))
+        self.klasse.setCurrentText(last.get("klasse", ai.GRADES[0]))
 
     def trend(self, kind, where=None):
         """Percent of the saved sessions, optionally only for the chosen subject and area."""
@@ -560,7 +563,7 @@ class SchoolWindow(QWidget):
     def where(self):
         return {"subject": self.subject.currentText().strip(), "area": self.area.currentText().strip(),
                 "topic": self.topic.currentText().strip(),
-                "level": self.level.currentText()}
+                "level": self.level.currentText(), "klasse": self.klasse.currentText()}
 
     def remember(self):
         where = self.where()
@@ -934,7 +937,7 @@ class SchoolWindow(QWidget):
     @staticmethod
     def stock_group(where, kind):
         # "2": questions written before the stages were described precisely are not asked again
-        return (where["subject"], where["area"], where["topic"], where.get("level", "") + " 2", kind)
+        return (where["subject"], where["area"], where["topic"], ai.stock_level(where), kind)
 
     def stored_questions(self, where, kind, count):
         """Questions from the stock that this profile has not seen yet."""

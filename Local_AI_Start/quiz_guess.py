@@ -4,11 +4,12 @@ import random
 import re
 
 import quiz_data as data
+import quiz_guess_more as more
 
 AREA = "Sprachen erraten"
 SOURCE = "Eingebaut: Sprachen erraten"
 
-# The same eight sentences in every language, in this order.
+# The same sentences in every language, in this order: eight here, the rest in quiz_guess_more.
 MEANINGS = (
     ("Wo ist der Bahnhof?", "Where is the train station?"),
     ("Ich hätte gern einen Kaffee, bitte.", "I would like a coffee, please."),
@@ -106,6 +107,15 @@ LANGUAGES = {
         "أين محطة القطار؟", "أريد قهوة من فضلك.", "الطقس جميل جدا اليوم.", "أخي عنده كلب صغير.",
         "سنذهب إلى السوق غدا.", "كم سعر هذا الكتاب؟", "هي تقرأ في الحديقة.", "شكرا جزيلا على مساعدتك.")),
 }
+
+
+# Extend the table to all meanings and add the further languages.
+for _name, _block in more.LANGUAGES.items():
+    _entry = LANGUAGES[_name]
+    LANGUAGES[_name] = (*_entry[:4], (*_entry[4], *_block.split("\n")))
+for _name, (*_info, _block) in more.NEW_LANGUAGES.items():
+    LANGUAGES[_name] = (*_info, tuple(_block.split("\n")))
+MEANINGS = (*MEANINGS, *more.MEANINGS)
 
 
 def add(db):

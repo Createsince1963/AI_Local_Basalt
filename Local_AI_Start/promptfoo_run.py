@@ -48,14 +48,25 @@ def write_config(path, cases_file, model, port, temperature, max_tokens, effort)
     if effort:
         config["passthrough"] = {"reasoning_effort": effort}
     label = f"{model} t={temperature} {effort or 'default'}"
+    prompt, tests = "{{task}}", []
+    if any("system" in c for c in cases):
+        prompt = '[{"role":"system","content":{{system | dump}}},{"role":"user","content":{{task | dump}}}]'
+    for c in cases:
+        values = {"task": c["task"]}
+        if "system" in c:
+            values["system"] = c["system"]
+        tests.append({"description": c["name"], "vars": values, "assert": c["assert"]})
     document = {
         "description": label,
-        "prompts": ["{{task}}"],
+        "prompts": [prompt],
         "providers": [{"id": f"openai:chat:{model}", "label": label, "config": config}],
         # Models like to wrap JSON and code in Markdown fences: remove them before checking.
         "defaultTest": {"options": {"transform": "output.replace(/^\\s*```[a-z]*\\s*|\\s*```\\s*$/g, '')"}},
-        "tests": [{"description": c["name"], "vars": {"task": c["task"]}, "assert": c["assert"]} for c in cases],
+        "tests": tests,
     }
+    if any(a["type"] in ("llm-rubric", "factuality") for c in cases for a in c["assert"]):
+        # Without this, promptfoo would pick an online model as grader.
+        document["defaultTest"]["options"]["provider"] = document["providers"][0]
     Path(path).write_text(json.dumps(document, indent=2), encoding="utf-8")
 
 

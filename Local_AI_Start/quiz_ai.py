@@ -3,7 +3,8 @@ import random
 import unicodedata
 
 import school_ai as ai
-from quiz_data import AREA_HINTS, LEVEL_HINTS, MIXED, WORD_LEVEL_HINTS, mixed_areas, text_key
+from quiz_data import (AREA_HINTS, LADDER, LEVEL_HINTS, MIXED, WORD_LEVEL_HINTS, mixed_areas, safe_points,
+                       text_key)
 
 SYSTEM = ("Du bist ein freundlicher, fröhlicher Quizmaster. Deine Fragen sind jugendfrei, eindeutig und "
           "sachlich richtig, und man lernt dabei etwas. Schreibe keine Fragen, deren Antwort sich laufend ändert. "
@@ -81,6 +82,58 @@ def verified(port, model, questions, stopped):
         return [q for q, a in zip(questions, answers) if a == LETTERS[q["correct"]]]
 
     return ask(port, model, prompt, build, stopped, temperature=0, thinking=1500)
+
+
+def duel_answers(port, model, questions, stopped=lambda: False):
+    """The AI plays a round without seeing the key; one chosen index per question.
+
+    The model answers everything in one batch at temperature 0. Afterwards a reliability curve
+    makes the opponent beatable: the harder the stage of a question, the more often the AI slips.
+    An index of -1 means the model refused the question; it counts as wrong.
+    """
+    blocks = "\n\n".join(f"Frage {i + 1}: {q['question']}\n{options_block(q['options'])}"
+                         for i, q in enumerate(questions))
+    prompt = (f"Beantworte jede Frage. Ist eine Frage mehrdeutig oder keine Antwort richtig, schreibe X.\n\n{blocks}"
+              f'\n\nAntworte nur mit JSON: {{"answers": ["A", ...]}} mit genau {len(questions)} Einträgen.')
+
+    def build(data):
+        answers = [str(a).strip().upper()[:1] for a in data["answers"]]
+        if len(answers) != len(questions):
+            raise ValueError("Anzahl der Antworten passt nicht")
+        return [LETTERS.index(a) if a and a in LETTERS else -1 for a in answers]      # "" is not an A
+
+    chosen = ask(port, model, prompt, build, stopped, temperature=0, thinking=1500)
+    order = list(LEVEL_HINTS)
+    for i, (q, index) in enumerate(zip(questions, chosen)):
+        if index < 0:
+            continue
+        level = order.index(q["level"]) if q.get("level") in order else 2
+        if random.random() > max(0.6, 0.95 - 0.08 * level):
+            index = random.choice([i for i in range(4) if i != q["correct"]])
+        chosen[i] = index
+    return chosen
+
+
+def picture_only(questions):
+    """A duel is pointless when every question needs its picture: the model only gets the text."""
+    return bool(questions) and all(q.get("image") for q in questions)
+
+
+def duel_score(questions, chosen, ladder):
+    """(right answers, points) of the AI over the questions that were played.
+
+    On the ladder the AI drops out at its first wrong answer and keeps the safe amount. An AI that
+    never failed keeps the amount of its last step, like a player who stops the round.
+    """
+    right = 0
+    for q, index in zip(questions, chosen):
+        if index == q["correct"]:
+            right += 1
+        elif ladder:
+            return right, safe_points(right)
+    if not ladder:
+        return right, right
+    return right, LADDER[right - 1] if right else 0
 
 
 def make_questions(port, model, area, language, levels, stopped=lambda: False, tell=lambda text: None,

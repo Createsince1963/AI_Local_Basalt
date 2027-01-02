@@ -1,15 +1,16 @@
-"""Money ladder of the million quiz with its three jokers, and the bar chart of the audience joker."""
+"""Money ladder of the million quiz with its jokers, and the bar chart of the audience joker."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 import quiz_data as data
+import quiz_jokers
 from quiz_board import hexagon
 from quiz_lang import t
 from splash import draw_text
 
 INK, MUTED, GREEN, RED, AMBER, CYAN = "#E8EFFB", "#8A97BD", "#22C55E", "#EF4444", "#F59E0B", "#22D3EE"
-TOP, ROW = 82, 29                                   # space for the jokers, height of one step
+TOP, ROW, TIGHT = 82, 29, 24                        # space for the jokers, height of one step, smallest height
 
 
 def money(value):
@@ -42,8 +43,12 @@ class JokerButton(QPushButton):
         ink = QColor(MUTED if self.used else INK)
         if self.kind == "half":
             draw_text(p, ring, "50:50", 14, ink)
-        elif self.kind == "ai":
-            draw_text(p, ring, "AI", 17, QColor(MUTED if self.used else CYAN), 1)
+        elif self.kind == "swap":
+            draw_text(p, ring, "⇄", 24, QColor(MUTED if self.used else CYAN))
+        elif self.kind == "estimate":
+            draw_text(p, ring, "≈ ?", 19, QColor(MUTED if self.used else AMBER))
+        elif self.kind == "hint":
+            draw_text(p, ring, "💡", 20, ink)
         else:                                       # audience: three people
             p.setPen(Qt.NoPen)
             p.setBrush(ink)
@@ -58,23 +63,36 @@ class JokerButton(QPushButton):
 
 
 class Ladder(QWidget):
-    """15 steps from 50 to 1.000.000; passed steps show a green or red diamond."""
+    """Steps up to 1.000.000 (special edition: 1.500.000); passed steps show a green or red diamond."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(250)
-        self.setMinimumHeight(TOP + len(data.LADDER) * 27 + 12)
         self.current, self.results = -1, []
-        self.jokers = [JokerButton("half", "50:50"), JokerButton("ai", "AI-Joker"),
-                       JokerButton("audience", "Publikum")]
+        self.set_rules(data.LADDER, data.SAFE_STEPS)
+        self.jokers = [JokerButton(kind, {"swap": "Tauschen", "estimate": "Schätzen"}.get(kind, name))
+                       for kind, name in quiz_jokers.KINDS.items()]
+        self.setFixedWidth(250)
         column = QVBoxLayout(self)
         column.setContentsMargins(10, 10, 10, 10)
         line = QHBoxLayout()
         line.setSpacing(6)
         for joker in self.jokers:
             line.addWidget(joker)
+            joker.setVisible(joker.kind in quiz_jokers.DEFAULT)
         column.addLayout(line)
         column.addStretch()
+
+    def set_rules(self, amounts, safe):
+        """The money steps and the safe step numbers of this game."""
+        self.amounts, self.safe = list(amounts), tuple(safe)
+        self.setMinimumHeight(TOP + len(self.amounts) * TIGHT + 12)
+        self.update()
+
+    def pick(self, kinds):
+        """Show the jokers of this game; four of them need a wider ladder."""
+        self.setFixedWidth(320 if len(kinds) > 3 else 250)
+        for joker in self.jokers:
+            joker.setVisible(joker.kind in kinds)
 
     def set_state(self, current=-1, results=()):
         """current: step being asked (0 based); results: True, False or None per step."""
@@ -84,7 +102,7 @@ class Ladder(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        steps = len(data.LADDER)
+        steps = len(self.amounts)
         height = min(ROW, (self.height() - TOP - 12) / steps)
         bottom = TOP + steps * height + 6
         back = QLinearGradient(0, 0, 0, bottom)
@@ -93,7 +111,7 @@ class Ladder(QWidget):
         p.setPen(QPen(QColor("#22305A"), 1))
         p.setBrush(back)
         p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, bottom), 12, 12)
-        for step, amount in enumerate(data.LADDER):
+        for step, amount in enumerate(self.amounts):
             row = QRectF(6, bottom - 6 - (step + 1) * height, self.width() - 12, height - 1)
             result = self.results[step] if step < len(self.results) else None
             current = step == self.current
@@ -110,7 +128,7 @@ class Ladder(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(tint)
                 p.drawPath(hexagon(row, 14))
-            safe = step + 1 in data.SAFE_STEPS or step + 1 == steps
+            safe = step + 1 in self.safe or step + 1 == steps
             color = QColor("#FFFFFF" if current or safe else AMBER)
             left, right = Qt.AlignLeft | Qt.AlignVCenter, Qt.AlignRight | Qt.AlignVCenter
             draw_text(p, QRectF(row.left(), row.top(), 34, row.height()), str(step + 1), 15, color, 0, right)

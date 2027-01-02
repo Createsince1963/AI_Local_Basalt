@@ -1,4 +1,4 @@
-"""Quiz Laura: knowledge quiz (points, time, ladder with AI joker) and a language quiz with speech output."""
+"""Quiz Laura: knowledge quiz (points, time, ladder with jokers) and a language quiz with speech output."""
 import csv
 import json
 import random
@@ -14,18 +14,28 @@ from PySide6.QtWidgets import (QMenu, QTabBar, QCheckBox, QComboBox, QFileDialog
 import auto_next
 import quiz_ai as quiz
 import quiz_bank
+import quiz_catalog
+import quiz_content
 import quiz_countries
+import quiz_estimate
 import quiz_lang
 import quiz_sound
+import quiz_topics
+import quiz_stats
+import quiz_travel
+import quiz_words
 import quiz_vocab
 import textsize
 from quiz_lang import Combo, t
 from quiz_idle import WORDS, IdleShow
-from quiz_dialogs import ProfileDialog, ScoreDialog, ScreenDialog
+from quiz_pictures import EstimateRow, FlagOverview, PictureBox
+from quiz_dialogs import JokerDialog, ProfileDialog, ScoreDialog, ScreenDialog
 import quiz_extra
+import quiz_jokers
 import quiz_data as data
 from flow import FlowLayout, MenuArea, group, rule
 from ladder_view import Ladder, Poll
+from stairs_view import StairsView
 from loading_view import LoadingView
 from quiz_board import arrange, AnswerButton, QuestionBox, TimeBar
 from results_db import ResultsDB, german, iso, percent
@@ -49,15 +59,16 @@ QTabBar::tab { padding:6px 16px; margin-right:6px }
 QComboBox { combobox-popup:0 }
 """
 
-MODES = ["Punkte-Quiz", "Quiz auf Zeit", "Millionenleiter"]
+MODES = ["Punkte-Quiz", "Quiz auf Zeit", "Wer wird Millionär"]
 PLAYER = data.PLAYERS[0]
 EVERY = "Alle"                  # filter entry of the results page
 SOURCES = ("Vorrat, Rest von der KI", "Nur Vorrat", "Nur neu von der KI")
+ANSWER_KINDS = ("4 Antworten", "Zahl eingeben")
 
 
 def amount(mode, points):
     """Points, or the play money won on the ladder."""
-    return f"{int(points or 0):,}".replace(",", ".") + (" €" if mode == "Millionenleiter" else "")
+    return f"{int(points or 0):,}".replace(",", ".") + (" €" if mode == "Wer wird Millionär" else "")
 
 
 class Saves:
@@ -100,7 +111,18 @@ class Saves:
             self.write()
 
     def players(self):
-        return [*data.PLAYERS, *self.data.get("players", [])]
+        """Fixed and stored names, followed by everyone who has saved a round (app, web or PC)."""
+        names = [*data.PLAYERS, *self.data.get("players", [])]
+        try:
+            recorded = sorted({r["profile"] for r in self.db.rows("quiz") if r["profile"]}, key=str.casefold)
+        except sqlite3.Error:
+            recorded = []
+        known = {n.casefold() for n in names}
+        for name in recorded:
+            if name.casefold() not in known:
+                known.add(name.casefold())
+                names.append(name)
+        return names
 
     def add_player(self, name):
         """The stored spelling of the name; unknown names are kept as new profiles."""
@@ -306,8 +328,20 @@ class QuizWindow(QWidget):
         self.head.setMinimumWidth(620)
         tabs = QTabWidget()
         tabs.addTab(scrolling(self.knowledge_page()), "Wissensquiz")
+        picked = {"on": False, "areas": []}          # multiple choice, shared by both tabs
+        self.riddles = quiz_topics.TopicPage(self.bank, quiz_topics.RIDDLES, data.LEVELS[:4], self.start_topic, picked)
+        tabs.addTab(scrolling(self.riddles), "Scherzfragen")
+        self.world = quiz_topics.TopicPage(self.bank, quiz_topics.LANGUAGES, data.LEVELS, self.start_topic, picked)
+        tabs.addTab(scrolling(self.world), "Sprachen der Welt")
         tabs.addTab(scrolling(self.language_page()), "Sprachquiz")
+        self.estimate = quiz_estimate.EstimatePage()
+        tabs.addTab(scrolling(self.estimate), "Schätzfragen")
+        self.travel = quiz_travel.TravelPage()
+        tabs.addTab(scrolling(self.travel), "Urlaubssätze")
+        self.wordlists = quiz_words.WordsPage(lambda: self.player, self.folder / "quiz_data")
+        tabs.addTab(scrolling(self.wordlists), "Wortschatz")
         tabs.addTab(self.results_page(), "Ergebnisse")
+        self.pages = tabs
         self.tablet = TabletPanel(self.target, self.saves, self.save_result, self.say, self.bank)
         tabs.addTab(self.tablet, "Tablet")
         bar = QTabBar()
@@ -327,7 +361,12 @@ class QuizWindow(QWidget):
         top = FlowLayout(align=Qt.AlignBottom)       # one line on wide windows, otherwise wraps
         top.add(self.head)
         top.add(bar)
-        top.add(group(textsize.Buttons(), self.ui_language), right=True)
+        self.usage = QLabel()
+        self.usage.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.usage.setStyleSheet(f"font-size:12px;color:{MUTED}")
+        self.player_button = self.button(f"👤  {self.player}  ▾", self.choose_player)
+        self.player_button.setToolTip("Spieler wählen")
+        top.add(group(self.usage, self.player_button, textsize.Buttons(), self.ui_language), right=True)
         layout.addLayout(top)
         layout.addWidget(rule())
         layout.addWidget(tabs)
@@ -340,6 +379,11 @@ class QuizWindow(QWidget):
         self.refresh_head()
         self.follow_window_language()
         self.translate_window()
+        self.watcher = quiz_content.Watcher(self.bank)          # own quizzes from quiz_data/import
+        self.watch_clock = QTimer(self)
+        self.watch_clock.timeout.connect(self.read_quiz_folder)
+        self.watch_clock.start(3000)
+        self.read_quiz_folder()
 
     # -------------------------------------------------------- language of the window
     def switch_language(self):
@@ -354,6 +398,10 @@ class QuizWindow(QWidget):
     def translate_window(self):
         quiz_lang.retranslate(self, skip=(AnswerButton,))
         self.area.retranslate_menus()
+        self.riddles.refresh()
+        self.world.refresh()
+        self.estimate.refresh()
+        self.travel.refresh()
         self.say(self.message_source, self.message_color)
         self.refresh_head()
         self.show_stock()
@@ -366,10 +414,24 @@ class QuizWindow(QWidget):
             widget.update()
 
     # -------------------------------------------------------- common
+        self.show_usage()
+
     def say(self, text, color=MUTED):
         self.message.setStyleSheet(f"color:{color}")
         self.message_source, self.message_color = text, color
         self.message.setText(t(text))
+
+    def show_usage(self, player=None):
+        """Top right: the question stock of the active player, all numbers in one size."""
+        player = player or (self.game["player"] if self.game else self.player)
+        self.player_button.setText(f"👤  {player}  ▾".replace("&", "&&"))
+        try:
+            total, used = self.bank.usage_of(player)
+        except sqlite3.Error:
+            return
+        number = lambda n: f"{n:,}".replace(",", ".")
+        self.usage.setText(f"{number(total)} {t('Fragen')}\n👤 {player}:  {number(used)} {t('verbraucht')}  ·  "
+                           f"{number(total - used)} {t('frei')}")
 
     def refresh_head(self):
         model = self.target()
@@ -388,6 +450,13 @@ class QuizWindow(QWidget):
             return target
         return None
 
+    def choose_player(self):
+        """Header button: pick the active player without starting a round."""
+        if self.game or self.round:
+            self.say("Erst die laufende Runde beenden.", RED)
+        else:
+            self.ask_player()
+
     def ask_player(self, question="Wer spielt?"):
         """Profile buttons, the last player preselected; None when the card is closed."""
         rows = self.saves.rows()
@@ -400,25 +469,28 @@ class QuizWindow(QWidget):
             return None
         self.player = self.saves.add_player(card.name)
         self.show_results()
+        self.show_usage()
         return self.player
 
-    def show_score(self, mode, player, right, asked, points, again, questions=()):
+    def show_score(self, mode, player, right, asked, points, again, knowledge=False):
         """Card with the final score; "Neue Runde" starts over with the profile buttons."""
         if self.closing:
             return
         rows = [r for r in self.saves.rows() if r["mode"] == mode]
         mine = [r for r in rows if r["profile"] == player]
-        best = {}
-        for r in rows:
-            best[r["profile"]] = max(best.get(r["profile"], 0), r["points"] or 0)
-        ranking = [f"{place}.  {name}  ·  {amount(mode, value)}" for place, (name, value)
-                   in enumerate(sorted(best.items(), key=lambda item: -item[1])[:5], 1)]
+        best = dict(self.best_of(mode))
         total, correct = sum(r["total"] or 0 for r in mine), sum(r["correct"] or 0 for r in mine)
         facts = [t(f"{right} von {asked} richtig"),
                  t(f"Bisher: {len(mine)} Runden, {correct} von {total} richtig"),
                  f"{t('Bestwert')}: {amount(mode, best.get(player, 0))}"]
-        self.score_card = ScoreDialog(self, player, amount(mode, points), facts, list(questions), ranking)
+        try:                                                 # only the knowledge quizzes have stages
+            stages = data.stage_rows(self.bank.stage_stats(player)) if knowledge else []
+        except sqlite3.Error:
+            stages = []
+        self.score_card = ScoreDialog(self, player, amount(mode, points), facts, stages, [])
         self.score_card.accepted.connect(again)
+        if knowledge:                                       # the stairs climb once the card is out of the way
+            self.score_card.rejected.connect(self.stairs.replay)
         self.score_card.open()                              # does not block timers or the tablet server
 
     def run(self, work, done, note, failed=None, loader=None, total=0, hide=()):
@@ -491,7 +563,7 @@ class QuizWindow(QWidget):
         self.setup = MenuArea()
         self.language = self.language_choice()
         self.area = Choice([*data.AREAS, *quiz_countries.MENUS], data.CUSTOM_AREA, "z. B. Vulkane, Harry Potter, Freiburg",
-                           self.saves.own("areas"))
+                           [*(a for a in self.bank.areas() if not quiz_topics.own(a)), *self.saves.own("areas")])
         self.level, self.mode = Combo(), Combo()
         self.level.addItems(data.LEVELS)
         self.level.setCurrentIndex(1)
@@ -511,6 +583,10 @@ class QuizWindow(QWidget):
         self.minutes_field = field("Gesamtzeit (+5 %)", self.total_time)
         self.source = Combo()
         self.source.addItems(SOURCES)
+        self.answer_kind = Combo()
+        self.answer_kind.addItems(ANSWER_KINDS)
+        self.kind_field = field("Antwortart", self.answer_kind)
+        self.area.box.currentTextChanged.connect(lambda _: self.show_kind())
         self.start_button = self.button("▶  Quiz starten", self.start)
         self.start_button.setObjectName("primary")
         self.repeat_button = self.button("↻  Fehler wiederholen", self.repeat)
@@ -522,15 +598,23 @@ class QuizWindow(QWidget):
         self.translate_button = menu.addAction("🌐  Ins Deutsche übersetzen")
         self.export_button = menu.addAction("📤  Für AI exportieren")
         self.import_button = menu.addAction("📄  Fragen aus CSV importieren")
+        self.json_button = menu.addAction("🧩  Quiz aus JSON importieren")
+        self.flags_button = menu.addAction("🏳  Flaggenübersicht")
         menu.addSeparator()
         self.reset_button = menu.addAction("↺  Fragenverlauf zurücksetzen")
         for action, run in ((self.fetch_button, self.load_english), (self.translate_button, self.translate_bank),
                             (self.export_button, self.export_bank), (self.import_button, self.import_questions),
+                            (self.json_button, self.import_quiz), (self.flags_button, self.show_flags),
                             (self.reset_button, self.reset_asked)):
             action.triggered.connect(lambda _=False, call=run: call())
+        self.sound_box = QCheckBox("🔊  Ton")
+        self.sound_box.setChecked(bool(self.saves.data.get("sound", True)))
+        self.sound_box.toggled.connect(self.set_sound)
+        self.sound_field = field(" ", self.sound_box)
         for widget, width in ((field("Sprache", self.language), 170), (self.area_field, 220),
                               (self.mixed_field, 220), (field("Spielart", self.mode), 180),
-                              (self.level_field, 160), (field("Fragen aus", self.source), 230),
+                              (self.level_field, 160), (self.sound_field, 110), (field("Fragen aus", self.source), 230),
+                              (self.kind_field, 170),
                               (self.count_field, 160),
                               (field("Zeit pro Antwort", self.answer_minutes), 190), (self.minutes_field, 170)):
             self.setup.add(widget, width)
@@ -550,19 +634,25 @@ class QuizWindow(QWidget):
         layout.addWidget(self.board)
         self.status = label(16, "#8a97bd", bold=True)
         self.question = QuestionBox()
+        self.picture = PictureBox()
+        self.estimate_row = EstimateRow()
+        self.estimate_row.guessed.connect(self.guess)
         self.answers = Answers(self.answer)
         self.info = label(16, "#c7d2fe", plain=True)
         self.poll = Poll()
         self.time_bar = TimeBar()
         play.addWidget(self.status)
         play.addWidget(self.time_bar)
+        play.addWidget(self.picture)
         play.addWidget(self.question)
+        play.addWidget(self.estimate_row)
         play.addWidget(self.answers)
         line = QHBoxLayout()
         self.ladder = Ladder()                        # carries the three joker symbols
-        self.half_button, self.joker_button, self.audience_button = self.ladder.jokers
-        for joker, action in zip(self.ladder.jokers, (self.half, self.ask_joker, self.ask_audience)):
-            joker.clicked.connect(lambda _=False, run=action: run())
+        actions = {"half": self.half, "audience": lambda: self.ask_audience("audience"),
+                   "swap": self.swap_question, "hint": self.ask_hint, "estimate": self.ask_estimate}
+        for joker in self.ladder.jokers:
+            joker.clicked.connect(lambda _=False, run=actions[joker.kind]: run())
         self.next_button = QPushButton("Weiter  ▶")
         self.auto = auto_next.AutoNext(self.next_button, self.next_question, words=t)
         self.quit_button = self.button("Aufhören und Punkte sichern", lambda: self.finish(quit=True))
@@ -575,6 +665,11 @@ class QuizWindow(QWidget):
         play.addWidget(self.poll)
         self.demo = IdleShow()
         play.addWidget(self.demo, 1)
+        self.stairs = StairsView()                       # the leaderboard where the questions stand in a game
+        play.addWidget(self.stairs, 1)
+        self.stairs.hide()
+        self.stage_swap = QTimer(self)                   # while idle, leaderboard and demo take turns
+        self.stage_swap.timeout.connect(self.swap_stage)
         play.addStretch()
         body.addLayout(play, 1)
         body.addWidget(self.ladder, 0, Qt.AlignTop)
@@ -591,17 +686,78 @@ class QuizWindow(QWidget):
         return Stepper(0, 60, 0, " min", "ohne Limit", step=0.5)
 
     def mode_changed(self, mode):
-        ladder = mode == "Millionenleiter"          # mixed areas and always fifteen questions
+        ladder = mode == "Wer wird Millionär"          # mixed areas and always fifteen questions
         self.area_field.setVisible(not ladder)
         self.mixed_field.setVisible(ladder)
+        self.sound_field.setVisible(ladder)          # the switch for the show's music and sounds
         self.count_field.setVisible(not ladder)
         self.minutes_field.setVisible(mode == "Quiz auf Zeit")
+        self.show_kind()
         if mode == "Quiz auf Zeit" and not self.answer_minutes.value():
             self.answer_minutes.setValue(0.5)        # the total time is worked out from the time per answer
         self.show_total_time()
         if hasattr(self, "ladder") and not self.game:         # preview of the money ladder
             self.ladder.set_state()
             self.ladder.setVisible(ladder)
+        if hasattr(self, "stage_swap") and not self.game:
+            self.show_stage()
+
+    def swap_stage(self):
+        if not self.job and not self.game:               # never over a loading animation or a question
+            self.show_stage(self.stairs.isHidden())
+
+    def best_of(self, mode):
+        """(profile, best points) of one game type, best first."""
+        best = {}
+        for r in self.saves.rows():
+            if r["mode"] == mode:
+                best[r["profile"]] = max(best.get(r["profile"], 0), r["points"] or 0)
+        return sorted(best.items(), key=lambda item: -item[1])
+
+    def show_stage(self, board=True, player="", mode=""):
+        """The free area between two games: the leaderboard, or the demo if there are no results yet."""
+        mode = mode or self.mode.currentText()
+        rows = self.best_of(mode)
+        board = board and bool(rows)
+        if board:
+            self.stairs.set_rows(t("Bestenliste") + "  ·  " + t(mode), rows, player,
+                                 " €" if mode == "Wer wird Millionär" else "")
+        self.stairs.setVisible(board)
+        self.demo.setVisible(not board)
+        self.stage_swap.start(20000)
+
+    def muted(self, mode):
+        return mode == "Wer wird Millionär" and not self.sound_box.isChecked()
+
+    def set_sound(self, on):
+        self.saves.data["sound"] = on
+        self.saves.write()
+        if not on and self.game and self.game["mode"] == "Wer wird Millionär":
+            quiz_sound.stop()
+            self.game["music"] = False
+
+    def question_music(self):
+        """The looping music of the current money stage, if the show's sounds are on."""
+        g = self.game
+        name = f"question_{quiz_sound.stage(g['index'])}"
+        g["music"] = g["mode"] == "Wer wird Millionär" and not self.muted(g["mode"]) and quiz_sound.has(name)
+        if g["music"]:
+            quiz_sound.play(name, loop=True)
+
+    def cue(self, name):
+        """A joker sound; afterwards the question music comes back."""
+        g = self.game
+        if not g or self.muted(g["mode"]) or not quiz_sound.has(name):
+            return
+        quiz_sound.play(name)
+        g["cue"] = ticket = g.get("cue", 0) + 1
+        step = g["index"]
+
+        def resume():
+            if self.game is g and g["open"] and g["index"] == step and g["cue"] == ticket:
+                self.question_music()
+
+        QTimer.singleShot(int(quiz_sound.seconds(name) * 1000) + 100, resume)
 
     def quiz_seconds(self):
         return data.quiz_seconds(self.count.value(), round(self.answer_minutes.value() * 60))
@@ -647,10 +803,13 @@ class QuizWindow(QWidget):
         self.answer_clock.stop()
         self.time_bar.set_time(0, 0)
         self.setup.show()
-        if hasattr(self, "demo"):
-            self.demo.show()
+        if hasattr(self, "stage_swap"):
+            self.show_stage()
         self.show_board()
         self.question.clear()
+        self.picture.set_picture("")
+        self.estimate_row.hide()
+        self.answers.show()
         self.info.clear()
         self.poll.hide()
         self.answers.show_options([])
@@ -659,7 +818,7 @@ class QuizWindow(QWidget):
             joker.setEnabled(False)
         self.next_button.hide()
         self.quit_button.hide()
-        self.ladder.setVisible(self.mode.currentText() == "Millionenleiter")
+        self.ladder.setVisible(self.mode.currentText() == "Wer wird Millionär")
 
     # -------------------------------------------------------- question bank
     def show_stock(self):
@@ -675,6 +834,8 @@ class QuizWindow(QWidget):
             return
         try:
             self.bank.reset(player)
+            self.show_results()
+            self.show_usage()
         except sqlite3.Error as err:
             self.say(f"Zurücksetzen nicht möglich: {err}", RED)
             return
@@ -772,30 +933,123 @@ class QuizWindow(QWidget):
 
         self.run(work, done, "Die KI ergänzt falsche Antworten …", failed=self.show_stock)
 
+    # -------------------------------------------------------- picture quizzes and own quizzes
+    def show_kind(self):
+        """The choice between four answers and typing the number appears where numbers are asked."""
+        if not hasattr(self, "kind_field"):
+            return
+        area = self.area.box.currentText()
+        numbers = area in ("Schätzen mit Zahl", "Zitate: Wann?") or area in self.bank.areas()
+        self.kind_field.setVisible(numbers and self.mode.currentText() != "Wer wird Millionär")
+
+    def read_quiz_folder(self):
+        try:
+            messages = self.watcher.scan()
+        except (sqlite3.Error, OSError) as err:
+            self.say(f"Quiz-Ordner nicht lesbar: {err}", RED)
+            return
+        for text, worked in messages:
+            self.say(text, GREEN if worked else RED)
+        if messages:
+            for area in self.bank.areas():
+                if not quiz_topics.own(area):              # those have their own tabs
+                    self.area.add(area)
+            self.riddles.refresh()
+            self.world.refresh()
+            self.show_stock()
+            self.show_kind()
+
+    def import_quiz(self):
+        """Copy a JSON quiz into the watched folder and read it."""
+        path, _ = QFileDialog.getOpenFileName(self, t("Quiz importieren"), "", t("Quiz-Dateien (*.json)"))
+        if not path:
+            return
+        source = Path(path)
+        try:
+            quiz_content.read_json(source)                  # check before copying
+            target = self.watcher.folder / source.name
+            if source.resolve() != target.resolve():
+                # pictures are put into the copy, so that it does not depend on the original folder
+                content = json.loads(source.read_text(encoding="utf-8-sig"))
+                for item in content["questions"]:
+                    if item.get("image"):
+                        item["image"] = quiz_content.picture(item["image"], source.parent)
+                target.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError, RecursionError) as err:
+            self.say(f"Quiz nicht übernommen: {err}", RED)
+            return
+        self.say(f"{source.name} liegt jetzt in {self.watcher.folder}.", GREEN)
+        self.watcher.stamps.pop(source.name, None)
+        self.read_quiz_folder()
+
+    def show_flags(self):
+        FlagOverview(self, t).exec()
+
+    def start_topic(self, area, level, count, mode):
+        """Start button of the tabs "Scherzfragen" and "Sprachen der Welt"; the round runs in the first tab."""
+        if self.job or self.game or self.round:
+            self.say("Zuerst die laufende Runde beenden.", RED)
+            return
+        self.mode.setCurrentText(mode)
+        if quiz_catalog.parts(area):
+            self.mix = area                   # several areas do not fit into the drop-down
+        else:
+            self.area.select(area)
+        self.level.setCurrentText(level)
+        self.count.setValue(count)
+        self.start()
+        if self.game or self.job:
+            self.pages.setCurrentIndex(0)
+
     def start(self):
         if self.job:
             return
         mode, name = self.mode.currentText(), self.language.value()
-        area = data.MIXED if mode == "Millionenleiter" else self.area.value()
+        mix, self.mix = getattr(self, "mix", ""), ""
+        area = data.MIXED if mode == "Wer wird Millionär" else mix or self.area.value()
         if not area or not name:
             self.say("Bitte Sprache und Bereich wählen oder eingeben.", RED)
             return
         if mode == "Quiz auf Zeit" and not self.answer_minutes.value():
             self.answer_minutes.setValue(0.5)
         level = self.level.currentText()
-        levels = [level] * (len(data.LADDER) if mode == "Millionenleiter" else self.count.value())
         player = self.ask_player()
         if not player:
             return
+        jokers = list(quiz_jokers.DEFAULT)
+        amounts, safe = data.LADDER, data.SAFE_STEPS
+        if mode == "Wer wird Millionär":
+            card = JokerDialog(self)
+            if not self.muted(mode) and quiz_sound.has("intro"):
+                quiz_sound.play("intro")
+            if not card.exec():
+                quiz_sound.stop()
+                return
+            jokers = quiz_jokers.valid(card.picked, card.special)
+            amounts = card.ladder()
+            safe = data.safe_steps(card.safe, amounts)
+        self.jokers, self.rules = jokers, (amounts, safe)
+        levels = [level] * (len(amounts) if mode == "Wer wird Millionär" else self.count.value())
         seconds = self.quiz_seconds()
         source = self.source.currentIndex()
-        stored = [] if source == 2 else self.bank.draw(name, area, level, len(levels), player, mode == "Millionenleiter")
+        if quiz_topics.own(area):
+            source, name = 1, "Deutsch"                      # stored German questions only, no invented riddles
+        fixed = area in quiz_content.AREAS                   # picture quizzes are never written by the AI
+        if fixed:
+            name = "Deutsch"                                  # they exist in German only
+        stored = ([] if source == 2 and not fixed
+                  else self.bank.draw(name, area, level, len(levels), player, mode == "Wer wird Millionär"))
         self.idle()
+        if fixed:
+            if not stored:
+                self.say("Keine Fragen vorhanden: die Datei quiz_inhalte.json.gz fehlt.", RED)
+                return
+            levels = levels[:len(stored)]
         if len(stored) == len(levels):                       # nothing to wait for, no server needed
             language = data.LANGUAGES.get(name, (name,))[0]
             self.begin(stored, mode, area, language, self.target(), seconds, player, level, name)
             return
-        if source == 1:
+        if source == 1 and len(stored) < len(levels):
             self.say(f"Nur {len(stored)} von {len(levels)} noch nicht gestellten Fragen im Vorrat ({name}, {level}). "
                      "Andere Auswahl treffen oder die KI ergänzen lassen.", RED)
             return
@@ -805,8 +1059,9 @@ class QuizWindow(QWidget):
 
         def work(stopped, tell):
             language = self.language_info(target, name, stopped, tell)[0]
-            return language, quiz_extra.fill(self.bank, target["port"], target["alias"], name, language, area,
-                                             levels, player, mode == "Millionenleiter", stored, stopped, tell)
+            questions = quiz_extra.fill(self.bank, target["port"], target["alias"], name, language, area,
+                                        levels, player, mode == "Wer wird Millionär", stored, stopped, tell)
+            return language, questions
 
         def done(result):
             self.remember(("languages", name), ("areas", "" if area == data.MIXED else area))
@@ -815,7 +1070,7 @@ class QuizWindow(QWidget):
 
         self.ladder.set_state()
         self.run(work, done, "Die KI bereitet dein Quiz vor …", loader=self.quiz_loader, total=len(levels),
-                 hide=(self.setup, self.board, self.status, self.ladder, self.demo))
+                 hide=(self.setup, self.board, self.status, self.ladder, self.demo, self.stairs))
 
     def repeat(self):
         if self.job:
@@ -830,16 +1085,25 @@ class QuizWindow(QWidget):
         questions = random.sample(missed, min(len(missed), self.count.value()))
         self.begin(questions, "Punkte-Quiz", "Wiederholung", "Deutsch", self.target(), 0, player)
 
-    def begin(self, questions, mode, area, language, target, seconds, player, level="", bank_language="Deutsch"):
+    def begin(self, questions, mode, area, language, target, seconds, player, level="", bank_language="Deutsch",
+              ai=None):
         self.game = {"questions": questions, "mode": mode, "area": area, "language": language, "target": target,
                      "player": player, "level": level, "bank_language": bank_language,
                      "index": 0, "right": 0, "points": 0, "streak": 0, "left": seconds, "open": True,
                      "seconds": seconds, "marks": [None] * len(questions), "started": time.monotonic(),
-                     "limit": round(self.answer_minutes.value() * 60), "answer_left": 0}
-        ladder = mode == "Millionenleiter"
+                     "limit": round(self.answer_minutes.value() * 60), "answer_left": 0,
+                     "duel": ai is not None, "ai_answers": ai or [], "ai": [None] * len(questions),
+                     "ai_right": 0,
+                     "jokers": getattr(self, "jokers", list(quiz_jokers.DEFAULT)), "used": set()}
+        ladder = mode == "Wer wird Millionär"
+        self.game["ladder"], self.game["safe"] = getattr(self, "rules", (data.LADDER, data.SAFE_STEPS))
+        self.ladder.set_rules(self.game["ladder"], self.game["safe"])
+        self.ladder.pick(self.game["jokers"])
         self.ladder.setVisible(ladder)
         self.setup.hide()                                   # more room while playing
         self.demo.hide()
+        self.stairs.hide()
+        self.stage_swap.stop()
         for joker in self.ladder.jokers:
             joker.set_used(False)
             joker.setEnabled(ladder)
@@ -854,8 +1118,39 @@ class QuizWindow(QWidget):
         level = g["questions"][g["index"]].get("level")          # older missed questions have none
         self.status.setText(f"{g['player']}  ·  Frage {g['index'] + 1} von {len(g['questions'])}"
                             + (f"  ·  Stufe {level}" if level else "")
-                            + (f"  ·  {t('Diese Frage')}: {t(g['history'])}" if g.get("history") else ""))
+                            + (f"  ·  {t('Diese Frage')}: {t(g['history'])}" if g.get("history") else "")
+                            + (f"  ·  Duell {g['right']}:{g['ai_right']}" if g.get("duel") else ""))
         self.show_board()
+
+    def result_slides(self, mode, player):
+        """The results of this quiz for the info display: (caption, value, note, colour, share for the bar)."""
+        everyone = [r for r in self.saves.rows() if r["mode"] == mode]
+        rows = [r for r in everyone if r["profile"] == player]
+        if not rows:
+            return [("Noch keine Ergebnisse.", "–", "", "#8A97BD", None)]
+        ladder = mode == "Wer wird Millionär"
+        number = lambda value: f"{int(round(value)):,}".replace(",", ".") + (" €" if ladder else "")
+        day = lambda r: f"{str(r['time'])[8:10]}.{str(r['time'])[5:7]}.{str(r['time'])[:4]}"
+        worth = lambda r: r["points"] or 0
+        score = lambda r: t(f"{r['correct'] or 0} von {r['total'] or 0} richtig")
+        best, last = max(rows, key=worth), rows[-1]
+        record = max(everyone, key=worth)
+        right, asked = sum(r["correct"] or 0 for r in rows), sum(r["total"] or 0 for r in rows)
+        total = sum(map(worth, rows))
+        top = worth(best) or 1
+        most = max(rows, key=lambda r: r["correct"] or 0)
+        return [("Dein Bestwert", number(worth(best)), day(best), "#F59E0B", None),
+                ("Ø Gewinn" if ladder else "Ø Punkte", number(total / len(rows)), f"{len(rows)} × {t('gespielt')}",
+                 "#8B5CF6", total / len(rows) / top),
+                ("Letzte Runde", number(worth(last)), f"{day(last)}  ·  {score(last)}", "#22D3EE", worth(last) / top),
+                ("Trefferquote", f"{100 * right / asked:.0f} %" if asked else "–",
+                 t(f"{right} von {asked} richtig"), "#22C55E", right / asked if asked else 0),
+                ("Gewinn gesamt" if ladder else "Punkte gesamt", number(total), f"{len(rows)} × {t('gespielt')}",
+                 "#22D3EE", None),
+                ("Beste Runde", str(most["correct"] or 0), t("richtige Antworten"), "#22C55E",
+                 (most["correct"] or 0) / (most["total"] or 1)),
+                ("Familienrekord", number(worth(record)), f"{record['profile']}  ·  {day(record)}", "#F59E0B",
+                 worth(best) / (worth(record) or 1))]
 
     def show_board(self):
         """Score dashboard of the knowledge quiz; without a running game it shows the best values."""
@@ -865,11 +1160,21 @@ class QuizWindow(QWidget):
         best = f"{int(max(r['points'] or 0 for r in rows)):,}".replace(",", ".") if rows else "–"
         trend = [p for p in map(percent, rows) if p is not None]
         if not g:
-            self.board.set_state(tiles=[("Runden", len(rows), "#22D3EE"), ("Bestwert", best, "#22C55E")], trend=trend)
+            right, total = sum(r["correct"] or 0 for r in rows), sum(r["total"] or 0 for r in rows)
+            average = f"{sum(trend) / len(trend):.0f} %" if trend else "–"
+            ladder = mode == "Wer wird Millionär"                 # its points are euros and are not added up
+            points = best if ladder else f"{int(sum(r['points'] or 0 for r in rows)):,}".replace(",", ".") if rows else "–"
+            self.board.set_state(points, "BESTER BETRAG €" if ladder else "PUNKTE GESAMT",
+                                 tiles=[("Runden", len(rows), "#22D3EE"), ("Bestwert", best, "#F59E0B"),
+                                        ("Ø Ergebnis", average, "#8B5CF6"),
+                                        ("Richtig", f"{right}/{total}" if total else "–", "#22C55E")],
+                                 slides=self.result_slides(mode, self.player), trend=trend, ring=(right / total if total else 0,
+                                                    f"{100 * right / total:.0f} %" if total else "–", "richtig"))
             return
         tiles = [("Richtig", g["right"], "#22C55E"), ("Serie", g["streak"], "#F59E0B"), ("Bestwert", best, "#8B5CF6")]
-        self.board.set_state(f"{g['points']:,}".replace(",", "."), "EURO (SPIEL)" if mode == "Millionenleiter" else "PUNKTE", g["marks"], tiles, trend,
-                             g["left"], g["seconds"] if mode == "Quiz auf Zeit" else 0)
+        self.board.set_state(f"{g['points']:,}".replace(",", "."), "EURO (SPIEL)" if mode == "Wer wird Millionär" else "PUNKTE", g["marks"], tiles, trend,
+                             g["left"], g["seconds"] if mode == "Quiz auf Zeit" else 0,
+                             slides=self.result_slides(mode, g["player"]))
 
     def save_result(self, mode, area, right, total, points, **values):
         try:
@@ -886,16 +1191,31 @@ class QuizWindow(QWidget):
         try:
             before = data.history_text(*self.bank.history(g["player"], g["bank_language"], q["question"]))
             self.bank.seen(g["player"], g["bank_language"], q["question"])
+            self.show_usage()
         except sqlite3.Error:
             pass                                             # only affects which questions come next
         g["history"] = before
         self.show_status()
         self.question.setText(q["question"])
+        self.picture.set_picture(q.get("image", ""))
         self.answers.show_options(q["options"])
+        g["typed"] = bool(q.get("estimate")) or (
+            self.answer_kind.currentIndex() == 1 and g["mode"] != "Wer wird Millionär"
+            and "number" in q.get("extra", {}))
+        if g["mode"] == "Wer wird Millionär":           # no further joker helps with an estimate question
+            for joker in self.ladder.jokers:
+                joker.setEnabled(joker.kind not in g["used"] and not q.get("estimate"))
+        self.answers.setVisible(not g["typed"])
+        if g["typed"]:
+            self.estimate_row.ask(q["extra"])
+        else:
+            self.estimate_row.hide()
         self.info.clear()
         self.poll.hide()
         self.next_button.hide()
         self.show_ladder(g["index"])
+        g["cue"] = g.get("cue", 0) + 1                  # a running joker sound is over now
+        self.question_music()
         g["answer_left"] = g["limit"]
         self.time_bar.set_time(g["limit"], g["limit"])
         if g["limit"]:
@@ -921,10 +1241,21 @@ class QuizWindow(QWidget):
         g["answer_left"] -= 1
         self.time_bar.set_time(g["answer_left"], g["limit"])
         left = min(g["answer_left"], g["left"]) if g["mode"] == "Quiz auf Zeit" else g["answer_left"]
-        if 0 < left <= 10:                          # countdown of the last ten seconds
+        if 0 < left <= 10 and not g.get("music") and not self.muted(g["mode"]):   # a tick would cut off the music                          # countdown of the last ten seconds
             quiz_sound.play("tick" if left % 2 == 0 else "tock")
         if g["answer_left"] <= 0:
             self.answer(-1)
+
+    def guess(self, text, before_christ):
+        """A typed number instead of one of the four answers."""
+        g = self.game
+        if not g or not g["open"] or self.job or not g.get("typed"):
+            return
+        if quiz_content.parse_number(text) is None:
+            self.say("Bitte eine Zahl eingeben.", RED)
+            return
+        q = g["questions"][g["index"]]
+        self.answer(q["correct"] if quiz_content.hit(q["extra"], text, before_christ) else -2)
 
     def answer(self, chosen):
         g = self.game
@@ -934,6 +1265,8 @@ class QuizWindow(QWidget):
         self.answer_clock.stop()
         q = g["questions"][g["index"]]
         right = chosen == q["correct"]
+        self.answers.show()
+        self.estimate_row.lock(True)
         self.answers.reveal(chosen, q["correct"])
         g["marks"][g["index"]] = GREEN if right else RED
         self.saves.missed({**q, "player": g["player"]}, not right)
@@ -943,24 +1276,39 @@ class QuizWindow(QWidget):
             pass                                             # only the counts shown to the player
         if right:
             g["right"] += 1
-            if g["mode"] == "Millionenleiter":
-                g["points"] = data.LADDER[g["index"]]
+            if g["mode"] == "Wer wird Millionär":
+                g["points"] = g["ladder"][g["index"]]
             else:
                 g["points"] += data.streak_points(time.monotonic() - g["shown"], g["streak"])
             g["streak"] += 1
         else:
             g["streak"] = 0
-            if g["mode"] == "Millionenleiter":
-                g["points"] = data.safe_points(g["right"])
+            if g["mode"] == "Wer wird Millionär":
+                g["points"] = data.safe_points(g["right"], g["ladder"], g["safe"])
         self.show_status()
-        if g["mode"] == "Millionenleiter":
+        if g["mode"] == "Wer wird Millionär":
             self.show_ladder(-1)
-        quiz_sound.play(("million" if g["mode"] == "Millionenleiter" else "right") if right else "wrong")
-        verdict = "✔ Richtig!" if right else "⏰ Zeit abgelaufen!" if chosen < 0 else "✘ Leider nein."
-        self.info.setText(f"{t(verdict)}\n💡 {textsize.lines(q['explanation'])}")
-        over = g["index"] + 1 >= len(g["questions"]) or (g["mode"] == "Millionenleiter" and not right)
+        if not self.muted(g["mode"]):
+            if g["mode"] == "Wer wird Millionär":
+                quiz_sound.play(quiz_sound.result_name(g["index"], right, g["safe"]))
+            else:
+                quiz_sound.play("right" if right else "wrong")
+        else:
+            quiz_sound.stop()
+        if g["duel"]:
+            g["ai"][g["index"]] = g["ai_answers"][g["index"]]
+            g["ai_right"] = quiz.duel_score(g["questions"][:g["index"] + 1], g["ai_answers"],
+                                            g["mode"] == "Wer wird Millionär")[0]
+        verdict = "✔ Richtig!" if right else "⏰ Zeit abgelaufen!" if chosen == -1 else "✘ Leider nein."
+        ai_line = ""
+        if g["duel"]:
+            ai_choice = g["ai"][g["index"]]
+            ai_line = (f"\n🤖 Die KI: {'ABCD'[ai_choice] if ai_choice >= 0 else '–'} "
+                       + ("✔" if ai_choice == q["correct"] else "✘"))
+        self.info.setText(f"{t(verdict)}{ai_line}\n💡 {textsize.lines(q['explanation'])}")
+        over = g["index"] + 1 >= len(g["questions"]) or (g["mode"] == "Wer wird Millionär" and not right)
         g["over"] = over
-        for widget in (self.half_button, self.joker_button, self.audience_button):
+        for widget in self.ladder.jokers:
             widget.setEnabled(False)
         self.quit_button.hide()
         self.auto.hold = self.info
@@ -976,10 +1324,9 @@ class QuizWindow(QWidget):
             return
         g["index"] += 1
         self.quit_button.show()
-        if g["mode"] == "Millionenleiter":
-            self.half_button.setEnabled(not g.get("half_used"))
-            self.joker_button.setEnabled(not g.get("joker_used"))
-            self.audience_button.setEnabled(not g.get("audience_used"))
+        if g["mode"] == "Wer wird Millionär":
+            for joker in self.ladder.jokers:
+                joker.setEnabled(joker.kind not in g["used"])
         self.show_question()
 
     def half(self):
@@ -988,56 +1335,92 @@ class QuizWindow(QWidget):
         wrong = [i for i in range(4) if i != q["correct"]]
         for i in random.sample(wrong, 2):
             self.answers.take_away(i)
-        g["half_used"] = True
-        self.half_button.set_used(True)
-        self.half_button.setEnabled(False)
+        self.use_joker("half")
+        self.cue("half")
 
-    def ask_joker(self):
+    def use_joker(self, kind):
+        self.game["used"].add(kind)
+        for joker in self.ladder.jokers:
+            if joker.kind == kind:
+                joker.set_used(True)
+                joker.setEnabled(False)
+
+    def open_answers(self):
+        return [i for i, b in enumerate(self.answers.buttons) if b.isEnabled()]
+
+    def ask_audience(self, kind):
         g = self.game
-        target = self.ready()
-        if not target:
+        if not g or not g["open"] or self.job:
             return
-        q, step = g["questions"][g["index"]], g["index"]
-        open_options = [i for i, b in enumerate(self.answers.buttons) if b.isEnabled()]
+        shares = quiz_jokers.audience(g["questions"][g["index"]], self.open_answers(), g["index"])
+        self.use_joker(kind)
+        self.cue("audience")
+        self.poll.show_shares(shares)
+        self.say("Auch das Publikum kann sich irren.")
+
+    def swap_question(self):
+        g = self.game
+        if not g or not g["open"] or self.job:
+            return
+        try:
+            new = quiz_jokers.swap(self.bank, g["bank_language"], g["player"], g["questions"], g["index"])
+        except sqlite3.Error as err:
+            self.say(f"Joker nicht möglich: {err}", RED)
+            return
+        if not new:
+            self.say("Keine Ersatzfrage vorhanden.", RED)
+            return
+        g["questions"][g["index"]] = new
+        self.use_joker("swap")
+        self.show_question()
+
+    def ask_estimate(self):
+        g = self.game
+        if not g or not g["open"] or self.job:
+            return
+        try:
+            new = quiz_jokers.estimate(self.bank, g["bank_language"], g["player"], g["questions"], g["index"],
+                                       g["ladder"][g["index"]])
+        except sqlite3.Error as err:
+            self.say(f"Joker nicht möglich: {err}", RED)
+            return
+        if not new:
+            self.say("Schätzfragen gibt es nur auf Deutsch." if g["bank_language"] != "Deutsch"
+                     else "Keine Ersatzfrage vorhanden.", RED)
+            return
+        g["questions"][g["index"]] = new
+        self.use_joker("estimate")
+        self.show_question()
+
+    def ask_hint(self):
+        g = self.game
+        if not g or not g["open"] or self.job:
+            return
+        target = self.target()
+        port = target["port"] if target.get("ready") else None
+        q, step, open_options = g["questions"][g["index"]], g["index"], self.open_answers()
 
         def work(stopped, tell):
-            return quiz.joker(target["port"], target["alias"], q, open_options, step, g["language"], stopped)
+            return quiz_jokers.hint(port, target.get("alias"), q, open_options, g["language"], stopped)
 
         def done(text):
             if self.game is g and g["index"] == step and g["open"]:
-                g["joker_used"] = True
-                self.joker_button.set_used(True)
-                self.joker_button.setEnabled(False)
+                self.use_joker("hint")
                 self.info.setText(text)
-                self.say("Der Joker kann sich irren.")
+                self.say("")
 
-        self.run(work, done, "Der AI-Joker überlegt …")
-
-    def ask_audience(self):
-        g = self.game
-        target = self.ready()
-        if not target:
-            return
-        q, step = g["questions"][g["index"]], g["index"]
-        open_options = [i for i, b in enumerate(self.answers.buttons) if b.isEnabled()]
-
-        def work(stopped, tell):
-            return quiz.audience(target["port"], target["alias"], q, open_options, step, g["language"], stopped)
-
-        def done(shares):
-            if self.game is g and g["index"] == step and g["open"]:
-                g["audience_used"] = True
-                self.audience_button.set_used(True)
-                self.audience_button.setEnabled(False)
-                self.poll.show_shares(shares)
-                self.say("Auch das Publikum kann sich irren.")
-
-        self.run(work, done, "Das Publikum stimmt ab …")
+        self.cue("phone")                               # the hint is our telephone joker
+        self.run(work, done, "Der Hinweis wird gesucht …")
 
     def finish(self, quit=False):
         g = self.game
         if not g or (quit and self.job):
             return
+        if g["open"]:                          # ended during a question: the music must not go on
+            quiz_sound.stop()
+        if (quit and g["mode"] == "Wer wird Millionär" and g["points"] > 0
+                and not self.muted(g["mode"]) and quiz_sound.has("win")):
+            quiz_sound.play("win")
         self.auto.cancel()
         self.clock.stop()
         self.answer_clock.stop()
@@ -1046,35 +1429,31 @@ class QuizWindow(QWidget):
             self.idle()
             self.status.setText("Keine Frage beantwortet, nichts gespeichert.")
             return
-        self.save_result(g["mode"], g["area"], g["right"], asked, g["points"],
+        area = "Spezialedition 1,5 Mio" if len(g["ladder"]) > len(data.LADDER) else quiz_catalog.title(g["area"])
+        self.save_result(g["mode"], area, g["right"], asked, g["points"],
                          seconds=round(time.monotonic() - g["started"]), model=g["target"].get("alias", ""),
                          player=g["player"], level=g["level"])
         self.show_board()                                   # best value includes this round
         final = dict(self.board.state)
         text = f"{g['right']} von {asked} richtig  ·  {g['points']:,} Punkte".replace(",", ".")
+        if g["duel"]:
+            ai_right, ai_points = quiz.duel_score(g["questions"][:asked], g["ai_answers"],
+                                                  g["mode"] == "Wer wird Millionär")
+            mine, theirs = (g["points"], ai_points) if g["mode"] == "Wer wird Millionär" else (g["right"], ai_right)
+            verdict = "du liegst vorn 🎉" if mine > theirs else "die KI liegt vorn 🤖" if mine < theirs else "unentschieden 🤝"
+            text += f"  ·  Duell gegen KI: {mine} : {theirs} — {verdict}"
         praise = "Fantastisch!" if asked and g["right"] / asked >= 0.8 else "Gut gemacht, weiter so!"
         results = list(self.ladder.results)
         used = [joker.used for joker in self.ladder.jokers]
         self.idle()
+        self.show_stage(player=g["player"], mode=g["mode"])
         self.ladder.set_state(-1, results)
         for joker, was_used in zip(self.ladder.jokers, used):
             joker.set_used(was_used)
         self.board.set_state(**{**final, "trend": self.board.state["trend"]})      # keep the final score visible
         self.status.setText(f"🏁 {praise}  {g['player']}: {text}")
         self.show_score(g["mode"], g["player"], g["right"], asked, g["points"], self.start,
-                        self.round_history(g, asked))
-
-    def round_history(self, g, asked):
-        """One line per question of the round: how often the player had it and got it right."""
-        lines = []
-        for q, mark in zip(g["questions"][:asked], g["marks"]):
-            try:
-                note = data.history_text(*self.bank.history(g["player"], g["bank_language"], q["question"]))
-            except sqlite3.Error:
-                note = ""
-            sign = "✔" if mark == GREEN else "✘"
-            lines.append(f"{sign}  {q['question']}" + (f"\n      {t(note)}" if note else ""))
-        return lines
+                        knowledge=True)
 
     # -------------------------------------------------------- language quiz
     def language_page(self):
@@ -1490,6 +1869,10 @@ class QuizWindow(QWidget):
         layout.addWidget(filters)
         self.best = label(17, bold=True)
         layout.addWidget(self.best)
+        self.totals = table(["Spieler", "Millionär-Runden", "Bester Gewinn", "Gewinn gesamt", "Ø Gewinn",
+                             "Fragen verbraucht", "Fragen frei"])       # all players
+        self.totals.setMinimumHeight(190)
+        layout.addWidget(self.totals)
         self.chart = TrendChart()
         self.chart.words = t
         layout.addWidget(self.chart)
@@ -1513,6 +1896,7 @@ class QuizWindow(QWidget):
         self.say(f"Exportiert: {path}", GREEN)
 
     def show_results(self):
+        self.show_totals()
         for name in self.saves.players():
             if self.who.findText(name) < 0:
                 self.who.addItem(name)
@@ -1529,6 +1913,22 @@ class QuizWindow(QWidget):
                 top = max(found, key=lambda r: r["points"] or 0)
                 best.append(f"{t(mode)}: {amount(mode, top['points'])} ({top['profile']})")
         self.best.setText(t("Bestwert") + " 🏆   " + "   ·   ".join(best) if best else "Hier erscheinen die Ergebnisse.")
+
+    def show_totals(self):
+        """One line per player: winnings of the million quiz and used questions."""
+        try:
+            total, _, players = self.bank.usage()
+        except sqlite3.Error:
+            return
+        used = dict(players)
+        won = {p["player"]: p for p in quiz_stats.overview(self.saves.rows())["players"]}
+        number = lambda n: f"{n:,}".replace(",", ".")
+        self.totals.setRowCount(0)
+        for name in sorted({*used, *won}, key=lambda n: (-won.get(n, {}).get("euros_total", 0), n)):
+            mine = won.get(name, {})
+            add_row(self.totals, [name, str(mine.get("euros_rounds", 0)),
+                                  *(number(mine.get(k, 0)) + " €" for k in ("euros", "euros_total", "euros_average")),
+                                  number(used.get(name, 0)), number(total - used.get(name, 0))])
 
     def toggle_full_screen(self):
         """F11: without title bar and task bar, and back."""

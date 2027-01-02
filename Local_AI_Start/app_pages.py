@@ -1,7 +1,8 @@
-"""Pages for duel and school. Same look as the quiz page; model texts are only set with textContent."""
-from quiz_page import STYLE
+"""Page of the duel and the frame of all further pages. Same look as the quiz page; model texts are only set with textContent."""
+import quiz_voice
+from quiz_page import HUD, PAST_SCRIPT, STYLE, header
 
-COMMON = """
+COMMON = PAST_SCRIPT + """
 const $ = id => document.getElementById(id);
 let token = "";
 try { token = sessionStorage.getItem("token") || ""; } catch (e) {}
@@ -33,6 +34,66 @@ $("loginForm").onsubmit = async event => {
     refresh();
   } catch (e) { $("lost").textContent = e.message; }
 };
+const fmt = value => value.toLocaleString("de-DE");
+function hud(num, total, title, sub, points, right, streak) {
+  $("hudRingText").textContent = `${num}/${total}`;
+  $("hudRing").style.setProperty("--share", total ? 100 * num / total : 0);
+  $("hudTitle").textContent = title;
+  $("hudSub").textContent = sub;
+  $("hudPoints").textContent = fmt(points);
+  $("hudRight").textContent = right;
+  $("hudStreak").textContent = streak;
+}
+function hexButton(index, text, cls) {
+  const button = el("button", undefined, "hex " + cls), outer = el("span"), inner = el("i");
+  button.type = "button";
+  inner.append(el("b", "ABCD"[index]), document.createTextNode(text));
+  outer.append(inner);
+  button.append(outer);
+  return button;
+}
+// player chips of the phone quizzes; the choice is remembered like on the quiz page
+let player = "";
+async function loadPlayers() {
+  let names;
+  try { names = (await call("/api/players")).players; } catch (e) { $("lost").textContent = e.message; return; }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("quizDefaults")) || {}; } catch (e) {}
+  const wanted = player || saved.player;
+  if (wanted && wanted !== "*" && !names.includes(wanted)) names = [...names, wanted];
+  const pick = name => {
+    player = name;
+    for (const b of $("players").children) {
+      b.classList.toggle("primary", b.dataset.name === name);
+      if (b.dataset.name === name) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    try {
+      const values = JSON.parse(localStorage.getItem("quizDefaults")) || {};
+      values.player = name;
+      localStorage.setItem("quizDefaults", JSON.stringify(values));
+    } catch (e) {}
+    loadPast(name, true);
+    if (typeof playerChanged === "function") playerChanged();
+  };
+  $("players").replaceChildren(...["*", ...names].map(name => {
+    const button = el("button", name === "*" ? "➕ Neuer Name" : "👤 " + name);
+    button.type = "button";
+    button.dataset.name = name;
+    button.onclick = () => {
+      if (name !== "*") { pick(name); return; }
+      const own = (prompt("Name") || "").trim().slice(0, 40);
+      if (own) { player = own; loadPlayers(); }
+    };
+    return button;
+  }));
+  pick(wanted && names.includes(wanted) ? wanted : names[0]);
+}
+async function saveRound(kind, area, right, total, points) {
+  try {
+    await call("/api/result", { kind, area, player, right, total, points });
+    loadPast(player, true);
+  } catch (e) { $("lost").textContent = "Ergebnis nicht gespeichert: " + e.message; }
+}
 function fill(select, values) {
   const key = JSON.stringify(values);
   if (select.dataset.key === key) return;
@@ -59,7 +120,9 @@ DUEL_BODY = """
   <div class="row"><button id="start" class="primary">▶ Duell starten</button><span id="hint" class="muted"></span></div>
 </section>
 <section id="play" hidden>
-  <div id="status" class="muted"></div>
+  DUELHUD
+  JARVISBAR
+  <img id="picture" class="picture" alt="Bild zur Frage" hidden>
   <div id="question" class="hex"><span><i></i></span></div>
   <div id="answers"></div>
   <p id="info" role="status"></p>
@@ -69,8 +132,10 @@ DUEL_BODY = """
 <div class="row"><button id="leave" hidden>Duell verlassen</button></div>
 """
 
+DUEL_BODY = DUEL_BODY.replace("DUELHUD", HUD).replace("JARVISBAR", quiz_voice.BAR)
+
 DUEL_SCRIPT = """
-let state = null, drawn = "";
+let state = null, drawn = "", duelStreak = 0, duelSeen = 0;
 async function send(action, body) {
   try { show(await call("/api/duel/" + action, body || {})); } catch (e) { $("lost").textContent = e.message; }
 }
@@ -80,6 +145,7 @@ $("reveal").onclick = () => send("reveal", { number: state.number });
 $("next").onclick = () => send("next", { number: state.number });
 $("leave").onclick = () => send("leave");
 
+//JARVIS
 function show(s) {
   state = s;
   $("login").hidden = true; $("app").hidden = false;
@@ -101,10 +167,17 @@ function show(s) {
   $("play").hidden = !s.joined || !s.question;
   $("leave").hidden = !s.joined;
   $("notice").textContent = s.notice;
-  if (!s.question) return;
+  if (!s.question || !s.joined) { jarvisReset(); return; }
   const me = s.players.find(p => p.me) || {};
-  $("status").textContent = `Frage ${s.number} von ${s.total}`;
+  if (s.number === 1 && s.phase === "question") { duelStreak = 0; duelSeen = 0; }
+  if (shown && duelSeen !== s.number) { duelSeen = s.number; duelStreak = me.choice === s.correct ? duelStreak + 1 : 0; }
+  loadPast(me.name, s.phase === "done" && drawn.indexOf('"done"') < 0);
+  hud(s.number, s.total, `${me.name || ""} · Quiz-Duell`, `Frage ${s.number} von ${s.total}`, me.score || 0, me.score || 0,
+      s.players.filter(p => p.me).length ? duelStreak : 0);
   $("question").querySelector("i").textContent = s.question;
+  const picture = (s.image || "").startsWith("data:image/") ? s.image : "";
+  if ($("picture").getAttribute("src") !== picture) $("picture").setAttribute("src", picture);
+  $("picture").hidden = !picture;
   const key = JSON.stringify([s.number, s.question, s.phase, s.players.map(p => [p.name, p.choice])]);
   if (key !== drawn) {
     drawn = key;
@@ -131,6 +204,8 @@ function show(s) {
       `${p.name}: ${p.choice === null ? "keine Antwort" : "ABCD"[p.choice] + (p.choice === s.correct ? " ✔" : " ✘")}`
     ).join(" · ") + `  ·  Richtig: ${"ABCD"[s.correct]}  ${s.explanation ? "💡 " + s.explanation : ""}`;
   }
+  jarvisSay("duel", { question: "question", reveal: "result", done: "final" }[s.phase], `${s.number}|${s.question}`,
+            s.phase === "question" ? 0 : 500);
   $("reveal").hidden = !(s.host && s.phase === "question" && me.locked);
   $("next").hidden = !(s.host && s.phase === "reveal");
 }
@@ -143,90 +218,7 @@ if (!token) { $("login").hidden = false; $("app").hidden = true; }
 loop();
 """
 
-SCHOOL_BODY = """
-<div id="model" class="muted"></div>
-<section class="card"><div class="grid">
-  <div><label for="subject">Fach</label><select id="subject"></select></div>
-  <div><label for="area">Gebiet</label><select id="area"></select></div>
-  <div><label for="topic">Thema</label><select id="topic"></select></div>
-  <div><label for="level">Stufe</label><select id="level"></select></div>
-  <div><label for="kind">Fragetyp</label><select id="kind">
-    <option value="mc">Multiple Choice</option><option value="short">Kurzantwort</option>
-    <option value="calc">Rechenaufgabe</option></select></div>
-</div>
-<div class="row"><button id="explain">💡 Erklären</button><button id="ask" class="primary">❓ Frage stellen</button></div>
-</section>
-<p id="notice" role="status"></p>
-<div id="text" class="card pre" hidden></div>
-<section id="task" class="card" hidden>
-  <div id="qtext" class="pre"></div>
-  <div id="choices" class="row"></div>
-  <div id="free"><textarea id="reply" rows="4" placeholder="Deine Antwort"></textarea>
-    <div class="row"><button id="send" class="primary">Antwort prüfen</button></div></div>
-  <p id="graded" class="pre" role="status"></p>
-</section>
-"""
-
-SCHOOL_SCRIPT = """
-let state = null, drawn = "";
-async function send(action, body) {
-  try { show(await call("/api/school/" + action, body || {})); } catch (e) { $("lost").textContent = e.message; }
-}
-const where = () => ({ subject: $("subject").value, area: $("area").value, topic: $("topic").value,
-                       level: $("level").value, kind: $("kind").value });
-$("explain").onclick = () => send("explain", where());
-$("ask").onclick = () => send("ask", where());
-$("send").onclick = () => send("answer", { answer: $("reply").value });
-function lists() {
-  const areas = state.subjects[$("subject").value] || {};
-  fill($("area"), Object.keys(areas));
-  fill($("topic"), areas[$("area").value] || []);
-}
-$("subject").onchange = lists;
-$("area").onchange = lists;
-function show(s) {
-  state = s;
-  $("login").hidden = true; $("app").hidden = false;
-  $("model").textContent = s.model + (s.ready ? " · bereit" : " · Modell am PC nicht gestartet");
-  fill($("subject"), Object.keys(s.subjects));
-  const first = !$("level").dataset.key;
-  fill($("level"), s.levels);
-  if (first) $("level").value = s.levels[1];
-  lists();
-  $("explain").disabled = $("ask").disabled = s.busy || !s.ready;
-  $("notice").textContent = s.busy ? "⏳ Die KI arbeitet …" : s.error;
-  $("text").hidden = !s.text;
-  $("text").textContent = s.text;
-  const q = s.question;
-  $("task").hidden = !q;
-  if (!q) { drawn = ""; return; }
-  if (q.text !== drawn) {
-    drawn = q.text;
-    $("reply").value = "";
-    $("qtext").textContent = q.text;
-    $("choices").replaceChildren(...(q.options || []).map((o, i) => {
-      const button = el("button", o, "wide");
-      button.onclick = () => send("answer", { answer: i });
-      return button;
-    }));
-  }
-  for (const button of $("choices").children) button.disabled = s.busy || !!s.result;
-  $("free").hidden = q.type === "mc" || !!s.result;
-  $("send").disabled = s.busy;
-  $("graded").textContent = s.result ?
-    `Punkte: ${s.result.points} – ${s.result.feedback}\\n\\nLösung: ${s.solution}` : "";
-}
-async function refresh() {
-  try { show(await call("/api/school/state")); $("lost").textContent = ""; }
-  catch (e) { if (token) $("lost").textContent = "Keine Verbindung zum PC."; }
-}
-async function loop() {
-  if (token && (!state || state.busy)) await refresh();
-  setTimeout(loop, 1000);
-}
-if (!token) { $("login").hidden = false; $("app").hidden = true; }
-loop();
-"""
+DUEL_SCRIPT = DUEL_SCRIPT.replace("//JARVIS", quiz_voice.SCRIPT)
 
 EXTRA = """
 .hex.picked { --edge:#F59E0B; --fill:#4A3208 }
@@ -239,16 +231,15 @@ textarea { width:100%; font:inherit; color:inherit; background:#0D1630; border:1
 """
 
 
-def page(title, body, script):
+def page(title, body, script, active):
     return ('<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">'
-            f'<title>{title}</title><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<style>{STYLE}{EXTRA}</style></head><body><main><h1>{title.upper()}</h1>'
+            f'<title>{title} · Family Quiz</title><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<style>{STYLE}{EXTRA}</style></head><body><main>{header(active)}'
             '<div id="lost" class="muted" role="alert"></div>'
             '<section id="login" class="card" hidden><form id="loginForm"><label for="pin">PIN vom PC</label>'
-            '<input id="pin" inputmode="numeric" autocomplete="off" maxlength="6">'
+            '<input id="pin" inputmode="numeric" autocomplete="off" maxlength="8">'
             '<div class="row"><button class="primary">Verbinden</button></div></form></section>'
-            f'<div id="app">{body}</div></main><script>{COMMON}{script}</script></body></html>')
+            f'<div id="app">{body}<a class="overviewLink" href="/uebersicht">🏆 Übersicht · Bestenliste</a></div></main><script>{COMMON}{script}</script></body></html>')
 
 
-DUEL_PAGE = page("Quiz-Duell", DUEL_BODY, DUEL_SCRIPT)
-SCHOOL_PAGE = page("Schule", SCHOOL_BODY, SCHOOL_SCRIPT)
+DUEL_PAGE = page("Quiz-Duell", DUEL_BODY, DUEL_SCRIPT, "/duell")

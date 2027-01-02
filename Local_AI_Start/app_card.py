@@ -1,9 +1,12 @@
 """Entry "Handy-App" of the main window: switch the hub on, show address and PIN, manage paired devices."""
 import json
+import re
 import sqlite3
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QRegularExpression, Qt, QTimer
+from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+                               QWidget)
 
 import app_hub
 import quiz_data as data
@@ -29,6 +32,18 @@ class AppCard(QWidget):
         line.addWidget(self.auto)
         line.addStretch()
         layout.addLayout(line)
+        pin_line = QHBoxLayout()
+        pin_line.addWidget(QLabel("PIN:"))
+        self.pin_mode = QComboBox()
+        self.pin_mode.addItems(["automatisch erzeugt", "fest"])
+        pin_line.addWidget(self.pin_mode)
+        self.pin_edit = QLineEdit()
+        self.pin_edit.setPlaceholderText("4–8 Ziffern")
+        self.pin_edit.setMaxLength(8)
+        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression("[0-9]{0,8}"), self))
+        pin_line.addWidget(self.pin_edit)
+        pin_line.addStretch()
+        layout.addLayout(pin_line)
         self.info = QLabel()
         self.info.setTextFormat(Qt.PlainText)
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -38,10 +53,16 @@ class AppCard(QWidget):
         layout.addLayout(self.devices)
         self.shown = None
         try:
-            self.auto.setChecked(bool(json.loads(self.settings.read_text(encoding="utf-8"))["auto"]))
-        except (OSError, ValueError, KeyError, TypeError):
+            saved = json.loads(self.settings.read_text(encoding="utf-8"))
+            self.auto.setChecked(bool(saved.get("auto")))
+            self.pin_edit.setText(str(saved.get("pin", "")))
+            self.pin_mode.setCurrentIndex(1 if saved.get("fixed") else 0)
+        except (OSError, ValueError, AttributeError):
             pass
+        self.pin_edit.setVisible(self.pin_mode.currentIndex() == 1)
         self.auto.toggled.connect(lambda _: self.remember())
+        self.pin_mode.currentIndexChanged.connect(lambda _: self.change_pin())
+        self.pin_edit.editingFinished.connect(self.change_pin)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(2000)
@@ -51,7 +72,32 @@ class AppCard(QWidget):
 
     def remember(self):
         self.settings.parent.mkdir(exist_ok=True)
-        self.settings.write_text(json.dumps({"auto": self.auto.isChecked()}), encoding="utf-8")
+        self.settings.write_text(json.dumps({"auto": self.auto.isChecked(), "fixed": self.pin_mode.currentIndex() == 1,
+                                             "pin": self.pin_edit.text()}), encoding="utf-8")
+
+    def fixed_pin(self):
+        """The chosen PIN, "" if one is to be generated or the input is not 4 to 8 digits."""
+        text = self.pin_edit.text()
+        return text if self.pin_mode.currentIndex() == 1 and re.fullmatch("[0-9]{4,8}", text) else ""
+
+    def change_pin(self):
+        fixed = self.pin_mode.currentIndex() == 1
+        self.pin_edit.setVisible(fixed)
+        self.remember()
+        if not self.server:
+            return
+        if self.fixed_pin():
+            self.server.hub.access.pin = self.fixed_pin()
+        elif not fixed:
+            self.server.hub.access.pin = quiz_web.Access.new_pin()
+        self.show_address()
+
+    def show_address(self):
+        links = "  ·  ".join(f"http://{a}:{self.server.port}" for a in quiz_web.addresses()) or "keine Adresse"
+        note = ""
+        if self.pin_mode.currentIndex() == 1 and not self.fixed_pin():
+            note = "\nFeste PIN: bitte 4 bis 8 Ziffern eingeben, bis dahin gilt die angezeigte."
+        self.info.setText(f"PIN: {self.server.hub.access.pin}\nAdresse: {links}{note}")
 
     def players(self):
         try:
@@ -64,7 +110,7 @@ class AppCard(QWidget):
         if self.server:
             return
         try:
-            hub = app_hub.Hub(self.here, Bank(self.here), self.players)
+            hub = app_hub.Hub(self.here, Bank(self.here), self.players, pin=self.fixed_pin())
             hub.target = dict(self.target())
             self.server = app_hub.Server(hub)
         except sqlite3.Error as err:
@@ -73,8 +119,7 @@ class AppCard(QWidget):
         except OSError as err:
             self.info.setText(f"Start fehlgeschlagen (Port {app_hub.PORT} belegt?): {err}")
             return
-        links = "  ·  ".join(f"http://{a}:{self.server.port}" for a in quiz_web.addresses()) or "keine Adresse"
-        self.info.setText(f"PIN: {hub.access.pin}\nAdresse: {links}")
+        self.show_address()
         self.shown = None
         self.label()
         self.tick()

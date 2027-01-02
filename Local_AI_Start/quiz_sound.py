@@ -5,6 +5,8 @@ import random
 import wave
 from pathlib import Path
 
+import quiz_data as data
+
 try:
     import winsound                     # Windows only; elsewhere the quiz stays silent
 except ImportError:
@@ -47,8 +49,45 @@ SOUNDS = {
 }
 
 
+# recorded sounds of "Wer wird Millionär" (not generated, not part of git):
+# WAV files for the Windows window, MP3 files of the same name for the web page
+RECORDED = FOLDER / "wwm"
+TIER_ENDS = (5, 10, 14, 15)                     # last question of each money stage
+NAMES = tuple(f"{kind}_{number}" for kind in ("question", "right", "wrong") for number in (1, 2, 3, 4)) + (
+    "half", "audience", "phone", "intro", "safe_1", "safe_2", "win")
+FALLBACK = {name: "wrong" if name.startswith("wrong") else "million"
+            for name in NAMES if name.startswith(("right", "wrong", "safe"))}
+
+
+def stage(index):
+    """Money stage 1-4 of the question at this index (0-14)."""
+    return next((number for number, end in enumerate(TIER_ENDS, 1) if index < end), len(TIER_ENDS))
+
+
+def result_name(index, right, safe=data.SAFE_STEPS):
+    """Sound after the answer to the question at this index."""
+    if right and index + 1 in safe:
+        return f"safe_{safe.index(index + 1) + 1}"
+    return f"{'right' if right else 'wrong'}_{stage(index)}"
+
+
+def has(name):
+    """True if the recorded sound is there and can be played on this system."""
+    return bool(winsound) and (RECORDED / f"{name}.wav").is_file()
+
+
+def seconds(name):
+    """Length of a recorded sound."""
+    with wave.open(str(RECORDED / f"{name}.wav"), "rb") as file:
+        return file.getnframes() / file.getframerate()
+
+
 def path(name):
-    """The WAV file of a sound; written when it is first needed."""
+    """The WAV file of a sound; generated sounds are written when first needed."""
+    if name in NAMES:
+        if (RECORDED / f"{name}.wav").is_file() or name not in FALLBACK:
+            return RECORDED / f"{name}.wav"
+        name = FALLBACK[name]
     target = FOLDER / f"{name}.wav"
     if not target.exists():
         FOLDER.mkdir(parents=True, exist_ok=True)
@@ -61,11 +100,21 @@ def path(name):
     return target
 
 
-def play(name):
+def stop():
+    """End the running sound."""
+    if winsound:
+        try:
+            winsound.PlaySound(None, 0)
+        except (OSError, RuntimeError):
+            pass
+
+
+def play(name, loop=False):
     """Play without waiting; a new sound replaces the running one. A missing sound never stops the quiz."""
     if not winsound:
         return
     try:
-        winsound.PlaySound(str(path(name)), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
+        winsound.PlaySound(str(path(name)), flags | (winsound.SND_LOOP if loop else 0))
     except (OSError, RuntimeError):
         pass

@@ -15,6 +15,10 @@ Rectangle {
     readonly property color violet: "#8B5CF6"
     signal openConsole()
     signal priceStep(int cents)
+    signal monitorStep(string kind, int watts)
+    signal toggleMonitor(string name)
+    signal exportPower()
+    property int period: 0             // history table: 0 days, 1 months, 2 years
     signal toggleDesk()
     property bool deskOpen: false      // is the desktop window open? set by Python
     signal savePrefs(string json)
@@ -45,6 +49,17 @@ Rectangle {
                 font.pixelSize: 20; font.bold: true }
         Label { x: 12; y: 56; width: parent.width - 18; elide: Text.ElideRight; text: parent.note
                 color: root.muted; font.pixelSize: 11 }
+    }
+
+    component Chip: Rectangle {
+        property string text
+        property bool on: false
+        signal picked()
+        width: chipText.implicitWidth + 18; height: 24; radius: 6
+        color: on ? "#1F3159" : "#0F1A36"; border.color: on ? root.cyan : root.edge
+        Label { id: chipText; anchors.centerIn: parent; text: parent.text; font.pixelSize: 12
+                color: parent.on ? root.textColor : root.muted }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: parent.picked() }
     }
 
     // Filled, smoothed line chart. Each series is scaled to its own maximum.
@@ -226,31 +241,84 @@ Rectangle {
         Column {
             id: hardwarePage
             width: parent.width; spacing: 10
-            Row {
+            Grid {
                 id: powerRow
-                width: parent.width; spacing: 10
-                readonly property real w: (width - 30) / 4
-                Tile { width: powerRow.w; title: "Strom GPU / eGPU"; value: root.pw.gpu || "–"; note: root.pw.gpuNote || ""
+                width: parent.width; columns: width < 820 ? 2 : 4; spacing: 10
+                readonly property real w: (width - (columns - 1) * 10) / columns
+                Tile { width: powerRow.w; title: "Strom Grafikkarte"; value: root.pw.gpu || "–"; note: root.pw.gpuNote || ""
                        accent: root.green }
-                Tile { width: powerRow.w; title: "Strom CPU"; value: root.pw.cpu || "–"; note: root.pw.cpuNote || ""
+                Tile { width: powerRow.w; title: "Strom Mini-PC"; value: root.pw.mini || "–"; note: root.pw.miniNote || ""
                        accent: root.blue }
-                Tile { width: powerRow.w; title: "Summe"; value: root.pw.total || "–"; note: root.pw.totalNote || "" }
-                Tile { width: powerRow.w; title: "Heute"; accent: root.violet
-                       value: root.pw.today ? root.pw.today + "  ·  " + root.pw.todayCost : "–"; note: root.pw.session || "" }
+                Tile { width: powerRow.w; title: "PC (hochgerechnet)"; value: root.pw.pc || "–"; note: root.pw.pcNote || ""
+                       accent: "#F59E0B" }
+                Tile { width: powerRow.w; title: "Monitore"; value: root.pw.monitors || "–"; note: root.pw.monitorNote || ""
+                       accent: "#14B8A6" }
+                Tile { width: powerRow.w; title: "Gesamt jetzt"; value: root.pw.total || "–"; note: root.pw.totalNote || "" }
+                Tile { width: powerRow.w; title: "Heute"; value: root.pw.today || "–"; note: root.pw.todayNote || ""
+                       accent: root.violet }
+                Tile { width: powerRow.w; title: "Dieser Monat"; value: root.pw.month || "–"; note: root.pw.monthNote || ""
+                       accent: root.violet }
+                Tile { width: powerRow.w; title: "Dieses Jahr"; value: root.pw.year || "–"; note: root.pw.yearNote || ""
+                       accent: root.violet }
             }
-            Row {
-                anchors.right: parent.right; spacing: 6
-                Label { anchors.verticalCenter: parent.verticalCenter; color: root.muted; font.pixelSize: 12
-                        text: "Strompreis " + (root.pw.price || "–") }
+            Flow {
+                width: parent.width; spacing: 6
+                Label { height: 24; verticalAlignment: Text.AlignVCenter; color: root.muted; font.pixelSize: 12; text: "Monitore" }
+                Chip { text: "Auto"; on: !!root.pw.monitorAuto; onPicked: root.toggleMonitor("auto") }
                 Repeater {
-                    model: [-1, 1]
-                    Rectangle {
-                        width: 24; height: 22; radius: 6; color: "#0F1A36"; border.color: root.edge
-                        Label { anchors.centerIn: parent; text: modelData < 0 ? "−" : "+" }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.priceStep(modelData) }
+                    model: root.pw.monitorList || []
+                    Chip { text: modelData.key; on: modelData.on; onPicked: root.toggleMonitor(modelData.key) }
+                }
+                Label { height: 24; verticalAlignment: Text.AlignVCenter; leftPadding: 12
+                        color: root.muted; font.pixelSize: 12; text: "je ASUS " + (root.pw.asusWatts || "–") }
+                Chip { text: "−"; onPicked: root.monitorStep("asus", -1) }
+                Chip { text: "+"; onPicked: root.monitorStep("asus", 1) }
+                Label { height: 24; verticalAlignment: Text.AlignVCenter; leftPadding: 12
+                        color: root.muted; font.pixelSize: 12; text: "LG " + (root.pw.lgWatts || "–") }
+                Chip { text: "−"; onPicked: root.monitorStep("lg", -1) }
+                Chip { text: "+"; onPicked: root.monitorStep("lg", 1) }
+                Label { height: 24; verticalAlignment: Text.AlignVCenter; leftPadding: 12
+                        color: root.muted; font.pixelSize: 12; text: "Strompreis " + (root.pw.price || "–") }
+                Chip { text: "−"; onPicked: root.priceStep(-1) }
+                Chip { text: "+"; onPicked: root.priceStep(1) }
+            }
+            Card {
+                id: history
+                width: parent.width; height: 92 + rows.length * 20
+                readonly property var rows: (root.period === 0 ? root.pw.days
+                                             : root.period === 1 ? root.pw.months : root.pw.years) || []
+                readonly property var heads: [["Tag", "Monat", "Jahr"][root.period], "PC kWh", "Monitore kWh",
+                                              "Gesamt kWh", "Kosten", "Laufzeit"]
+                Label { x: 14; y: 12; text: "Verbrauch"; font.bold: true }
+                Row {
+                    anchors.right: parent.right; anchors.rightMargin: 12; y: 8; spacing: 6
+                    Repeater {
+                        model: ["Tage", "Monate", "Jahre"]
+                        Chip { text: modelData; on: root.period === index; onPicked: root.period = index }
+                    }
+                    Chip { text: "CSV exportieren"; onPicked: root.exportPower() }
+                }
+                Column {
+                    x: 14; y: 40; width: parent.width - 28
+                    Repeater {
+                        model: [history.heads].concat(history.rows)
+                        Row {
+                            id: line
+                            readonly property var cells: modelData
+                            readonly property bool head: index === 0
+                            Repeater {
+                                model: line.cells
+                                Label { width: (history.width - 28) / 6; height: 20; text: modelData
+                                        horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
+                                        color: line.head ? root.muted : root.textColor; font.pixelSize: 12 }
+                            }
+                        }
                     }
                 }
+                Label { x: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; font.pixelSize: 11
+                        color: root.pw.dbError ? "#FBBF24" : root.muted
+                        text: root.pw.dbError ? "Datenbank: " + root.pw.dbError
+                              : "PC und Monitore sind Schätzwerte; gezählt wird nur, solange Local AI Start läuft. * alter Wert, nur CPU+GPU." }
             }
             Grid {
                 width: parent.width; columns: 4; spacing: 10

@@ -3,19 +3,15 @@
 All numbers come from the saved results, nothing is invented.
 """
 import random
-from datetime import date, timedelta
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from score_panel import AMBER, CYAN, EDGE, GREEN, INK, MUTED, TRACK, VIOLET, card
+from school_rank import DAILY_GOAL, RANKS, XP_PER_POINT, stats
 from splash import draw_text
 
-DAILY_GOAL = 10                       # questions per day
-XP_PER_POINT = 10
-RANKS = ((0, "Starter"), (100, "Entdecker"), (300, "Checker"), (700, "Profi"), (1500, "Mastermind"),
-         (3000, "AI-Legende"))
 PRAISE = ("Stark! Genau richtig. 💪", "Boom, sitzt! 🎯", "Du hast es drauf! ⚡", "Sauber gelöst! 🚀",
           "Richtig! Dein Gehirn läuft warm. 🔥")
 COMFORT = ("Knapp daneben. Genau daraus lernst du am meisten.", "Noch nicht. Schau kurz rein, dann sitzt es. 💡",
@@ -26,23 +22,6 @@ COLOURS = (CYAN, VIOLET, GREEN, AMBER, "#F472B6")
 def cheer(right, streak):
     text = random.choice(PRAISE if right else COMFORT)
     return f"{text}   {streak} richtige in Folge!" if right and streak >= 3 else text
-
-
-def stats(sessions, today=None):
-    """XP, level, rank, progress to the next rank, day streak and today's questions of one profile."""
-    today = today or date.today()
-    xp = round(XP_PER_POINT * sum(r["points"] or 0 for r in sessions))
-    level = max(i for i, (need, _) in enumerate(RANKS) if xp >= need)
-    low, rank = RANKS[level]
-    high = RANKS[level + 1][0] if level + 1 < len(RANKS) else None
-    days = {r["time"][:10] for r in sessions}
-    day = today if today.isoformat() in days else today - timedelta(days=1)      # today is not over yet
-    streak = 0
-    while day.isoformat() in days:
-        streak, day = streak + 1, day - timedelta(days=1)
-    done = sum(r["total"] or 0 for r in sessions if r["time"][:10] == today.isoformat())
-    return {"xp": xp, "level": level + 1, "rank": rank, "next": high,
-            "share": 1.0 if high is None else (xp - low) / (high - low), "streak": streak, "today": done}
 
 
 class HeroBar(QWidget):

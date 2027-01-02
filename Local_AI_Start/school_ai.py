@@ -13,16 +13,28 @@ POINTS = {"mc": 1, "short": 2, "calc": 4, "essay": 6}
 # Subjects for which calculation tasks make sense.
 CALC_SUBJECTS = {"Mathematik", "Physik", "Chemie", "NwT", "IMP", "WBS", "Geographie", "Biologie"}
 
-SYSTEM = ("Du bist eine geduldige Lehrkraft an einem Gymnasium in Baden-Württemberg und unterrichtest Klasse 9. "
+SYSTEM = ("Du bist eine geduldige Lehrkraft an einem Gymnasium in Baden-Württemberg und unterrichtest ab Klasse 9 aufwärts. "
           "Antworte altersgerecht und sachlich richtig. Schreibe Formeln als normalen Text (x², √, ·), "
           "nicht in LaTeX. Wenn du etwas nicht sicher weißt, sage das.")
+
+
+USAGE = {"prompt": 0, "completion": 0, "calls": 0}
+
+
+def usage():
+    """Token consumption since the last reset_usage(); prompt and completion counted separately."""
+    return dict(USAGE)
+
+
+def reset_usage():
+    USAGE.update(prompt=0, completion=0, calls=0)
 
 
 def chat(port, model, messages, max_tokens=4096, temperature=0.3, stopped=lambda: False, on_text=None,
          timeout=900, thinking=None):
     """One streamed chat request; returns the answer text without the reasoning part."""
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-            "stream": True}
+            "stream": True, "stream_options": {"include_usage": True}}
     if thinking == 0:                  # no reasoning at all
         body["enable_thinking"] = False
     elif thinking:                     # token budget for the reasoning
@@ -30,6 +42,7 @@ def chat(port, model, messages, max_tokens=4096, temperature=0.3, stopped=lambda
     request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
                                      {"Content-Type": "application/json", "Authorization": "Bearer local"})
     text = ""
+    reported = False
     try:
         with OPENER.open(request, timeout=timeout) as response:
             for raw in response:
@@ -44,6 +57,11 @@ def chat(port, model, messages, max_tokens=4096, temperature=0.3, stopped=lambda
                 event = json.loads(data)
                 if event.get("error"):
                     raise RuntimeError(str(event["error"]))
+                info = event.get("usage")
+                if info:
+                    reported = True
+                    USAGE["prompt"] += info.get("prompt_tokens") or 0
+                    USAGE["completion"] += info.get("completion_tokens") or 0
                 for choice in event.get("choices") or []:
                     piece = (choice.get("delta") or {}).get("content")
                     if piece:
@@ -55,6 +73,10 @@ def chat(port, model, messages, max_tokens=4096, temperature=0.3, stopped=lambda
     text = visible(text)
     if not text:
         raise RuntimeError("Das Modell hat keine Antwort geliefert (eventuell nur nachgedacht).")
+    USAGE["calls"] += 1
+    if not reported:                       # server does not report usage: estimate from the characters
+        USAGE["prompt"] += sum(len(str(m.get("content") or "")) for m in messages) // 4
+        USAGE["completion"] += len(text) // 4
     return text
 
 
@@ -159,8 +181,22 @@ def level_hint(where):
     return hints.get(where.get("level", ""), "")
 
 
+# selectable grades; the first one is the default and the one older stored questions belong to
+GRADES = ("9", "10", "11", "12", "13")
+
+
+def grade_of(where):
+    return where.get("klasse") if where.get("klasse") in GRADES else GRADES[0]
+
+
+def stock_level(where):
+    """Level part of the question stock key. Grade 9 keeps the old key, so its stock stays usable."""
+    grade = grade_of(where)
+    return where.get("level", "") + " 2" + ("" if grade == GRADES[0] else f" K{grade}")
+
+
 def context(where):
-    text = f"Fach: {where['subject']}\nLernbereich: {where['area']}"
+    text = f"Klasse: {grade_of(where)} (Gymnasium)\nFach: {where['subject']}\nLernbereich: {where['area']}"
     text += f"\nThema: {where['topic']}" if where["topic"] else ""
     level = where.get("level")
     return text + (f"\nSchwierigkeit: {level}. {level_hint(where)}" if level else "")

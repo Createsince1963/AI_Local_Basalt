@@ -31,8 +31,9 @@ TRUSTED = ("Deutsch", "Englisch")          # every other language is checked wit
 CUSTOM_LANGUAGE = "✎  Andere Sprache …"
 CUSTOM_AREA = "✎  Eigener Bereich …"
 
-AREAS = ["Allgemeinwissen", "Hauptstädte der Welt", "Geographie", "Fußball-Bundesliga", "Sport", "Mathematik",
-         "Sprachen erraten", "Natur und Tiere", "Geschichte", "Wissenschaft und Technik", "Weltall", "Musik",
+AREAS = ["Allgemeinwissen", "Flaggen", "Redensarten", "Berühmte Zitate", "Zitate: Wann?", "Schätzen mit Zahl",
+         "Hauptstädte der Welt", "Geographie", "Fußball-Bundesliga", "Sport", "Mathematik",
+         "Sprachen erraten", "Geo-Quiz weltweit", "Natur und Tiere", "Geschichte", "Wissenschaft und Technik", "Weltall", "Musik",
          "Film und Bücher", "Kunst und Kultur",
          "Politik", "Biologie", "Länder und Welt", "Reisen und Tourismus", "Mode", "Persönlichkeiten", "Essen und Trinken",
          "Wirtschaft", "Religion und Mythen", "Business English (High Skill)",
@@ -53,6 +54,9 @@ AREA_HINTS = {
     "Fußball-Bundesliga": "Nur abgeschlossene, historische Fakten zur deutschen Bundesliga (Vereine, Stadien, "
                           "Rekorde früherer Jahre), keine aktuelle Tabelle und keine aktuellen Kader.",
     "Mathematik": "Jede Aufgabe ist eindeutig lösbar. Rechne die richtige Antwort sorgfältig nach.",
+    "Redensarten": "Jede Frage zitiert eine Redensart und fragt, in welchem Land man sie sagt. "
+                            "Die vier Antworten sind Ländernamen. Die Erklärung nennt die Bedeutung. "
+                            "Nur echte, belegte Redensarten.",
     "Sprachen erraten": "Jede Frage zitiert einen anderen kurzen Satz in einer Fremdsprache und fragt, welche "
                         "Sprache das ist. Die vier Antworten sind Sprachennamen. Die Erklärung übersetzt den Satz "
                         "und nennt ein Erkennungsmerkmal.",
@@ -86,7 +90,19 @@ MIXED = "Alle Bereiche"                     # the million quiz asks across all a
 
 # Fifteen steps of the ladder; reaching a safe step keeps its points after a wrong answer.
 LADDER = [50, 100, 200, 300, 500, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 125000, 500000, 1000000]
-SAFE_STEPS = (5, 10)
+SAFE_STEPS = (5, 10)                        # default safe steps: 500 and 16.000
+# Special edition: 21 steps up to 1,5 million, played with four jokers
+SPECIAL_LADDER = LADDER[:14] + [750000, 1000000, 1100000, 1200000, 1300000, 1400000, 1500000]
+LADDERS = {len(LADDER): LADDER, len(SPECIAL_LADDER): SPECIAL_LADDER}
+
+
+def safe_steps(amounts, ladder=LADDER):
+    """Step numbers of the two safe amounts the player chose; the default for anything else."""
+    if isinstance(amounts, (list, tuple)):
+        steps = sorted({ladder.index(a) + 1 for a in amounts if type(a) is int and a in ladder[:-1]})
+        if len(steps) == 2:
+            return tuple(steps)
+    return SAFE_STEPS
 
 
 def quiz_seconds(count, limit):
@@ -107,10 +123,20 @@ def history_text(times, answered, right):
     return text + (f", {right} von {answered}× richtig" if answered else "")
 
 
-def safe_points(answered):
+def stage_rows(counts):
+    """{stage: (answered, right)} as one row per difficulty stage for the final score."""
+    rows = []
+    for number, level in enumerate(LEVELS, 1):
+        answered, right = counts.get(number, (0, 0))
+        rows.append({"stage": number, "level": level, "answered": answered, "right": right,
+                     "share": round(100 * right / answered) if answered else 0})
+    return rows
+
+
+def safe_points(answered, ladder=LADDER, safe=SAFE_STEPS):
     """Points kept after a wrong answer when `answered` questions were right before."""
-    reached = [s for s in SAFE_STEPS if answered >= s]
-    return LADDER[reached[-1] - 1] if reached else 0
+    reached = [s for s in safe if answered >= s]
+    return ladder[reached[-1] - 1] if reached else 0
 
 
 def mixed_areas(count):

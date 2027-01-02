@@ -1,8 +1,10 @@
 """Two cards of "Quiz Laura": who is playing (one button per profile) and the final score of a round."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+import quiz_data as data
+import quiz_jokers
 from quiz_lang import t
 
 COLUMNS = 3
@@ -13,6 +15,10 @@ QLabel#title { font-size:22px; font-weight:700; color:#f4f8ff }
 QLabel#score { font-size:40px; font-weight:700; color:#22d3ee }
 QLabel#note { font-size:14px; color:#8a97bd }
 QLabel#line { font-size:15px; color:#e8edfb }
+QCheckBox, QComboBox, QPushButton { color:#e8edfb }
+QPushButton:disabled { color:#55618a }
+QProgressBar#stage { border:none; border-radius:3px; background:#22305a }
+QProgressBar#stage::chunk { border-radius:3px; background:#22c55e }
 """
 
 
@@ -62,7 +68,17 @@ class ProfileDialog(_Card):
             grid.addWidget(button, i // COLUMNS, i % COLUMNS)
             if chosen:
                 button.setFocus()
-        self.column.addLayout(grid)
+        body = QWidget()                                     # many names: the buttons scroll
+        body.setStyleSheet("background:transparent")
+        body.setLayout(grid)
+        area = QScrollArea()
+        area.setWidget(body)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QScrollArea.NoFrame)
+        area.viewport().setStyleSheet("background:transparent")
+        rows = (len(profiles) + COLUMNS - 1) // COLUMNS
+        area.setMinimumHeight(min(rows, 5) * 82)
+        self.column.addWidget(area)
         self.entry = QLineEdit()
         self.entry.setPlaceholderText(t("Name eintippen, dann Enter"))
         self.entry.setMaxLength(40)
@@ -93,16 +109,16 @@ class ProfileDialog(_Card):
 class ScoreDialog(_Card):
     """Final score of a profile. Accepted means: play another round."""
 
-    def __init__(self, parent, player, score, facts, questions, ranking):
-        """facts, questions and ranking are ready-made lines of text."""
+    def __init__(self, parent, player, score, facts, stages, ranking):
+        """facts and ranking are ready-made lines of text, stages the rows of quiz_data.stage_rows."""
         super().__init__(parent, t("Endstand"))
         self.column.addWidget(_label(f"👤  {player}", "title"))
         self.column.addWidget(_label(score, "score"))
         for fact in facts:
             self.column.addWidget(_label(fact, "line"))
-        if questions:
-            self.column.addWidget(_label(t("Fragen dieser Runde"), "note"))
-            self.column.addWidget(self.scrolling(questions))
+        if stages:
+            self.column.addWidget(_label(t("Richtig je Stufe (alle Runden)"), "note"))
+            self.column.addLayout(self.stage_grid(stages))
         if ranking:
             self.column.addWidget(_label(t("Bestwerte aller Profile"), "note"))
             for line in ranking:
@@ -113,23 +129,29 @@ class ScoreDialog(_Card):
         row.addWidget(self.button(t("Schließen"), self.reject))
         self.column.addLayout(row)
 
-    def scrolling(self, lines):
-        """Long rounds stay on small screens."""
-        body = QWidget()
-        body.setStyleSheet("background:transparent")
-        column = QVBoxLayout(body)
-        column.setContentsMargins(0, 0, 0, 0)
-        for line in lines:
-            column.addWidget(_label(line, "line"))
-        column.addStretch()
-        area = QScrollArea()
-        area.setWidget(body)
-        area.setWidgetResizable(True)
-        area.setFrameShape(QScrollArea.NoFrame)
-        area.viewport().setStyleSheet("background:transparent")
-        area.setStyleSheet("background:transparent")
-        area.setFixedHeight(min(220, 46 * len(lines)))
-        return area
+    def stage_grid(self, stages):
+        """One thin bar per difficulty stage: right answers of all answers given."""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        for row, stage in enumerate(stages):
+            bar = QProgressBar()
+            bar.setObjectName("stage")
+            bar.setTextVisible(False)
+            bar.setFixedHeight(6)
+            bar.setRange(0, 100)
+            bar.setValue(stage["share"])
+            share = f'{stage["share"]} %' if stage["answered"] else "–"
+            name = _label(f'{stage["stage"]} · {t(stage["level"])}', "line")
+            numbers = _label(f'{stage["right"]} / {stage["answered"]}  ·  {share}', "line")
+            name.setWordWrap(False)
+            numbers.setWordWrap(False)
+            numbers.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(name, row, 0)
+            grid.addWidget(bar, row, 1, Qt.AlignVCenter)
+            grid.addWidget(numbers, row, 2)
+        return grid
 
 
 class ScreenDialog(_Card):
@@ -156,3 +178,92 @@ class ScreenDialog(_Card):
     def choose(self, screen):
         self.screen = screen
         self.accept()
+
+
+class JokerDialog(_Card):
+    """Settings of a million round: edition, the two safe amounts and the jokers.
+
+    `picked` holds the joker kinds, `safe` the two amounts and `special` the edition.
+    """
+
+    def __init__(self, parent):
+        super().__init__(parent, t("Joker wählen"))
+        self.picked, self.special = [], False
+        self.safe = [data.LADDER[s - 1] for s in data.SAFE_STEPS]
+        self.edition = QCheckBox(t("Spezialedition bis 1.500.000 € (4 Joker)"))
+        self.column.addWidget(self.edition)
+        self.column.addWidget(_label(t("Sicherheitsstufen"), "line"))
+        line = QHBoxLayout()
+        self.levels = [QComboBox(), QComboBox()]
+        for box in self.levels:
+            line.addWidget(box)
+        line.addStretch()
+        self.column.addLayout(line)
+        self.title = _label("", "title")
+        self.column.addWidget(self.title)
+        self.count = _label("", "note")
+        self.column.addWidget(self.count)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        icons = {"half": "✂", "audience": "👥", "swap": "⇄", "hint": "💡", "estimate": "≈"}
+        self.buttons = {}
+        for i, (kind, name) in enumerate(quiz_jokers.KINDS.items()):
+            button = self.button(f"{icons[kind]}  {t(name)}", lambda k=kind: self.toggle(k), "profile")
+            button.setCheckable(True)
+            button.setStyleSheet("QPushButton:checked { border:3px solid #22d3ee; background:#1f3159 }")
+            grid.addWidget(button, i // COLUMNS, i % COLUMNS)
+            self.buttons[kind] = button
+        self.column.addLayout(grid)
+        foot = QHBoxLayout()
+        foot.addStretch()
+        foot.addWidget(self.button(t("Abbrechen"), self.reject))
+        self.go = self.button(t("Spiel starten"), self.start, "primary", True)
+        foot.addWidget(self.go)
+        self.column.addLayout(foot)
+        self.edition.toggled.connect(self.change_edition)
+        self.fill_levels()
+        for box in self.levels:
+            box.currentIndexChanged.connect(lambda _=0: self.refresh())
+        self.refresh()
+
+    def ladder(self):
+        return data.SPECIAL_LADDER if self.special else data.LADDER
+
+    def fill_levels(self):
+        """Every amount but the highest one can be a safe amount."""
+        for box, amount in zip(self.levels, self.safe):
+            box.blockSignals(True)
+            box.clear()
+            for value in self.ladder()[:-1]:
+                box.addItem(f"{value:,}".replace(",", ".") + " €", value)
+            box.setCurrentIndex(max(0, box.findData(amount)))
+            box.blockSignals(False)
+
+    def change_edition(self, special):
+        self.safe = [box.currentData() for box in self.levels]
+        self.special = special
+        del self.picked[quiz_jokers.pick_count(special):]
+        self.fill_levels()
+        self.refresh()
+
+    def toggle(self, kind):
+        if kind in self.picked:
+            self.picked.remove(kind)
+        elif len(self.picked) < quiz_jokers.pick_count(self.special):
+            self.picked.append(kind)
+        self.refresh()
+
+    def refresh(self):
+        needed = quiz_jokers.pick_count(self.special)
+        self.safe = [box.currentData() for box in self.levels]
+        self.title.setText(t(f"Wähle {needed} Joker"))
+        different = self.safe[0] != self.safe[1]
+        self.count.setText(f"{len(self.picked)} / {needed}" if different
+                           else t("Bitte zwei verschiedene Sicherheitsstufen wählen."))
+        for kind, button in self.buttons.items():
+            button.setChecked(kind in self.picked)
+        self.go.setEnabled(len(self.picked) == needed and different)
+
+    def start(self):
+        if self.go.isEnabled():
+            self.accept()

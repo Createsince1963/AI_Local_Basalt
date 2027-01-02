@@ -17,16 +17,26 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import quiz_mobile
+import model_info
+import quiz_stats
+import quiz_voice
 import quiz_web
 from app_duel import Duel
-from app_pages import DUEL_PAGE, SCHOOL_PAGE
+from app_pages import DUEL_PAGE
 from app_school import School
+from app_school_page import SCHOOL_PAGE
+from app_stats_page import STATS_PAGE
 from quiz_game import TabletGame
 from quiz_page import PAGE
 
 PORT, DISCOVERY_PORT = 8091, 8092
+TEST_FLAG, TEST_SECONDS = "test_ohne_pin.flag", 3600      # no PIN for one hour, see Test_ohne_PIN.bat
 DEFAULT_MENU = [
     {"id": "quiz", "title": "Quiz Laura", "icon": "🧠", "url": "/quiz"},
+    {"id": "schaetzen", "title": "Schätzfragen", "icon": "🔢", "url": "/schaetzen"},
+    {"id": "urlaub", "title": "Urlaubssätze", "icon": "🌍", "url": "/urlaub"},
+    {"id": "entfernung", "title": "Entfernungen", "icon": "📍", "url": "/entfernung"},
     {"id": "duell", "title": "Quiz-Duell", "icon": "⚔️", "url": "/duell"},
     {"id": "schule", "title": "Schule", "icon": "🎓", "url": "/schule"},
     {"id": "jarvis", "title": "Jarvis", "icon": "🤖", "url": "jarvis"},
@@ -111,27 +121,66 @@ class Devices:
 class Hub:
     """Everything the request handlers share."""
 
-    def __init__(self, here, bank, players, port=PORT):
+    def __init__(self, here, bank, players, port=PORT, pin=""):
         self.here, self.bank, self.players, self.port = Path(here), bank, players, port
         self.devices = Devices(here)
-        self.access = quiz_web.Access()
+        self.access = quiz_web.Access(pin)
         self.sessions = {}                   # session token of a paired device -> device id
         self.games = {}                      # one solo game per session
         self.duel = Duel(bank, players, self.save)
-        self.school = School(here)
+        self.school = School(here, bank)
         self.target = {"ready": False, "title": "", "alias": "", "port": 0}      # set by the program window
+        self.speeds = model_info.Speeds()
         self.lock = threading.Lock()
         self.results = None
+        self.test_tokens = set()             # browser sessions handed out without a PIN
+
+    # -------------------------------------------------------- test mode
+    def test_without_pin(self):
+        """True for one hour after the flag file was written; afterwards its sessions are closed."""
+        try:
+            active = 0 <= time.time() - (self.here / "app_data" / TEST_FLAG).stat().st_mtime < TEST_SECONDS
+        except OSError:
+            active = False
+        if not active and self.test_tokens:
+            with self.lock:
+                self.access.tokens.difference_update(self.test_tokens)
+                self.test_tokens.clear()
+        return active
+
+    def test_page(self, page):
+        """The page with a session already in place, so that it does not ask for the PIN."""
+        token = secrets.token_urlsafe(24)
+        with self.lock:
+            self.test_tokens.add(token)
+            self.access.tokens.add(token)
+        script = f'<head><script>try{{sessionStorage.setItem("token","{token}")}}catch(e){{}}</script>'
+        return page.replace("<head>", script, 1)
 
     # -------------------------------------------------------- results
-    def save(self, mode, area, right, total, points, player, **values):
+    def database(self):
         if self.results is None:
             from results_db import ResultsDB
             self.results = ResultsDB(self.here)
-        self.results.add("quiz", profile=player, mode=mode, area=area, correct=right, total=total,
+        return self.results
+
+    def save(self, mode, area, right, total, points, player, **values):
+        self.database().add("quiz", profile=player, mode=mode, area=area, correct=right, total=total,
                          points=points, **values)
 
+    def shown_target(self):
+        """The loaded model as the pages show it: name, parameter count and current token rate."""
+        target = dict(self.target)
+        if target.get("title"):
+            target["title"] = model_info.line(target, self.speeds)
+        return target
+
+    def player_key(self, token):
+        """A paired app keeps its round when it reconnects with a new session: keyed by device, not session."""
+        return self.sessions.get(token, token)
+
     def game(self, token):
+        token = self.player_key(token)
         with self.lock:
             if token not in self.games:
                 def done(result):
@@ -141,7 +190,7 @@ class Hub:
                 game.bank = self.bank
                 self.games[token] = game
             game = self.games[token]
-        game.target = dict(self.target)
+        game.target = self.shown_target()
         return game
 
     # -------------------------------------------------------- devices and menu
@@ -158,7 +207,7 @@ class Hub:
             for session in [s for s, owner in self.sessions.items() if owner == ident]:
                 del self.sessions[session]
                 self.access.tokens.discard(session)
-                self.games.pop(session, None)
+            self.games.pop(ident, None)
 
     def menu(self, host):
         """Entries of app_menu.json, read anew each time: new entries show up in the app without an update."""
@@ -201,18 +250,28 @@ class Handler(quiz_web.Handler):
 
     def do_GET(self):
         hub = self.server.hub
-        if not self.allowed():
+        if not self.allowed() or self.send_sound():
             return
         path = self.path.split("?")[0]
-        pages = {"/": PAGE, "/quiz": PAGE, "/duell": DUEL_PAGE, "/schule": SCHOOL_PAGE}
+        pages = {"/": PAGE, "/quiz": PAGE, "/duell": DUEL_PAGE, "/schule": SCHOOL_PAGE, "/uebersicht": STATS_PAGE,
+                 **quiz_mobile.PAGES}
         if path in pages:
-            self.send(200, pages[path].replace("<head>", PRELUDE, 1).encode(), "text/html; charset=utf-8")
+            page = pages[path]
+            if hub.test_without_pin():
+                page = hub.test_page(page)
+            self.send(200, page.replace("<head>", PRELUDE, 1).encode(), "text/html; charset=utf-8")
         elif path == "/favicon.ico":
             self.send(204, b"", "image/x-icon")
         elif path == "/api/hello":
             self.send(200, {"hub": "AI Local Hub", "name": socket.gethostname()})
         elif not self.authorised():
             return
+        elif path in ("/api/estimate", "/api/travel", "/api/places"):
+            self.send(200, quiz_mobile.api(self.path))
+        elif path == "/api/players":
+            self.send(200, {"players": list(hub.players())})
+        elif path == "/api/stats":
+            self.send(200, dict(quiz_stats.overview(hub.database().rows("quiz")), usage=hub.bank.usage() if hub.bank else None))
         elif path == "/api/menu":
             self.send(200, {"menu": hub.menu(self.own_address())})
         elif path == "/api/state":
@@ -220,9 +279,7 @@ class Handler(quiz_web.Handler):
             game.expire()
             self.send(200, game.view())
         elif path == "/api/duel/state":
-            self.send(200, hub.duel.view(self.token()))
-        elif path == "/api/school/state":
-            self.send(200, hub.school.view(self.token(), hub.target))
+            self.send(200, hub.duel.view(hub.player_key(self.token())))
         else:
             self.send(404, {"error": "Nicht gefunden."})
 
@@ -232,7 +289,7 @@ class Handler(quiz_web.Handler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 32_000 or self.headers.get_content_type() != "application/json":
+            if not 0 < length <= (300_000 if self.path.startswith("/api/school/") else 32_000) or self.headers.get_content_type() != "application/json":
                 raise ValueError
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict):
@@ -262,15 +319,33 @@ class Handler(quiz_web.Handler):
                 self.send(401, {"error": "Gerät nicht gekoppelt."})
         elif not self.authorised():
             return
+        elif path == "/api/result":
+            result = quiz_stats.valid_result(request)
+            if result:
+                hub.save(result.pop("mode"), result.pop("area"), result.pop("right"), result.pop("total"),
+                         result.pop("points"), result.pop("player"))
+                self.send(200, {"saved": True})
+            else:
+                self.send(400, {"error": "Ungültiges Ergebnis."})
+        elif path == "/api/voice":                           # Jarvis reads the running question or solution
+            if request.get("game") == "duel":
+                status, body, kind = quiz_voice.answer(request, hub.duel.view(hub.player_key(self.token())), "Deutsch", duel=True)
+            else:
+                game = hub.game(self.token())
+                game.expire()
+                view, language = game.view(), (game.game or {}).get("bank_language", "Deutsch")
+                status, body, kind = quiz_voice.answer(request, view, language, hold=game.hold)
+            self.send(status, body, *([kind] if kind else []))
         elif path.startswith("/api/duel/"):
-            self.send(200, hub.duel.act(self.token(), path.rsplit("/", 1)[1], request))
+            self.send(200, hub.duel.act(hub.player_key(self.token()), path.rsplit("/", 1)[1], request))
         elif path.startswith("/api/school/"):
-            self.send(200, hub.school.act(self.token(), path.rsplit("/", 1)[1], request, hub.target))
+            self.send(200, hub.school.act(hub.player_key(self.token()), path.rsplit("/", 1)[1], request, hub.shown_target()))
         else:
             game = hub.game(self.token())
             game.expire()
             actions = {"/api/start": lambda: game.start(request),
-                       "/api/answer": lambda: game.answer(request.get("number"), request.get("choice")),
+                       "/api/answer": lambda: game.answer(request.get("number"), request.get("choice"),
+                                                       request.get("estimate"), request.get("bc")),
                        "/api/next": lambda: game.next(request.get("number")),
                        "/api/joker": lambda: game.joker(request.get("number"), request.get("kind")),
                        "/api/quit": game.quit}
@@ -284,6 +359,7 @@ class Handler(quiz_web.Handler):
         return self.headers.get("X-Token", "")
 
     def authorised(self):
+        self.server.hub.test_without_pin()                   # closes test sessions that ran out
         if self.token() in self.server.hub.access.tokens:
             return True
         self.send(401, {"error": "Bitte PIN eingeben."})

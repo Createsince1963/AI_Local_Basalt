@@ -1,4 +1,4 @@
-"""Quiz duel for 2 or 3 players on their own devices. No Qt imports here.
+"""Quiz duel for 2 to 8 players on their own devices. No Qt imports here.
 
 Answers stay secret until everyone has locked one in; then all answers and the right one are shown.
 Questions come from the stored question bank, so no model is needed.
@@ -8,7 +8,7 @@ import time
 
 import quiz_data as data
 
-MAX_PLAYERS = 3
+MAX_PLAYERS = 8
 GONE = 120                  # seconds without contact until a player is dropped
 
 
@@ -90,7 +90,7 @@ class Duel:
             self.notice = "Es fehlt noch ein zweiter Spieler."
             return
         level = request.get("level") if request.get("level") in data.LEVELS else data.LEVELS[1]
-        area = request.get("area") if request.get("area") in data.AREAS else data.MIXED
+        area = request.get("area") if request.get("area") in [*data.AREAS, *self.bank.areas()] else data.MIXED
         count = number(request.get("count"), 3, 30, 10)
         names = [p["name"] for p in self.players.values()]
         questions = self.bank.draw("Deutsch", area, level, count, names[0])
@@ -141,7 +141,7 @@ class Duel:
                 self.players[key]["seen"] = self.clock()
             shown = self.phase in ("reveal", "done")
             state = {"phase": self.phase, "notice": self.notice, "joined": key in self.players,
-                     "host": key == self._host(), "names": self.names(), "areas": [data.MIXED, *data.AREAS],
+                     "host": key == self._host(), "names": self.names(), "areas": [data.MIXED, *data.AREAS, *self.bank.areas()],
                      "levels": data.LEVELS,
                      "players": [{"name": p["name"], "me": k == key, "score": p["score"],
                                   "locked": p["choice"] is not None,
@@ -150,7 +150,7 @@ class Duel:
             if self.phase != "lobby" and self.questions:
                 q = self.questions[self.index]
                 state.update(number=self.index + 1, total=len(self.questions), question=q["question"],
-                             options=q["options"])
+                             options=q["options"], image=q.get("image", ""))
                 if shown:
                     state.update(correct=q["correct"], explanation=q["explanation"])
             return state
